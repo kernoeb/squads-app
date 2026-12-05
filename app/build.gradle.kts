@@ -10,7 +10,12 @@ plugins {
 
 android {
     namespace = "com.squads.app"
-    compileSdk = 37
+    compileSdk {
+        version =
+            release(37) {
+                minorApiLevel = 2
+            }
+    }
 
     defaultConfig {
         applicationId = "com.squads.app"
@@ -58,6 +63,16 @@ android {
                     signingConfigs.getByName("debug")
                 }
         }
+        // Release speed with the dev package and names, to judge performance next to Squads Dev.
+        create("releaseDev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    sourceSets {
+        getByName("releaseDev").res.directories.add("src/debug/res")
     }
 
     compileOptions {
@@ -79,30 +94,32 @@ android {
 
 dependencies {
     // Compose BOM — single version for all Compose libs
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
     // Compose UI
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3:1.5.0-rc01")
+    implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.compose.material:material-icons-extended")
 
     // Activity & Navigation
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.navigation3:navigation3-runtime:1.2.1")
-    implementation("androidx.navigation3:navigation3-ui:1.2.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-navigation3:2.11.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.12.0")
+    implementation("androidx.navigation3:navigation3-runtime:1.2.2")
+    implementation("androidx.navigation3:navigation3-ui:1.2.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-navigation3:2.11.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
 
     // Lifecycle & ViewModel
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
 
     // Hilt DI
-    implementation("com.google.dagger:hilt-android:2.60.1")
-    ksp("com.google.dagger:hilt-android-compiler:2.60.1")
+    implementation("com.google.dagger:hilt-android:2.61")
+    ksp("com.google.dagger:hilt-android-compiler:2.61")
+    // Hilt 2.61 bundles a metadata reader that stops at Kotlin 2.4; remove once Hilt ships one for 2.5.
+    ksp("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
     implementation("androidx.hilt:hilt-navigation-compose:1.4.0")
 
     // Background calendar sync
@@ -114,9 +131,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-text-google-fonts")
 
     // Haze (glassmorphism / blur effects)
-    implementation("dev.chrisbanes.haze:haze:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur-materials:2.1.0")
+    implementation("dev.chrisbanes.haze:haze:2.2.0")
+    implementation("dev.chrisbanes.haze:haze-blur:2.2.0")
+    implementation("dev.chrisbanes.haze:haze-blur-materials:2.2.0")
 
     // HTTP client
     implementation("com.squareup.okhttp3:okhttp:5.5.1")

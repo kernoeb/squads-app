@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -40,6 +40,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,11 +54,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.squads.app.data.CalendarEvent
 import com.squads.app.data.toTimeString
 import com.squads.app.ui.components.EmptyScreen
+import com.squads.app.ui.components.GlassHeaderScaffold
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.ScreenHeader
+import com.squads.app.ui.components.ScrollToTopOnTabReselect
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.CalendarViewModel
 import java.time.format.DateTimeFormatter
+import com.squads.app.ui.navigation.Calendar as CalendarRoute
 
 private val DAY_HEADER_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d")
 
@@ -74,65 +78,74 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
         viewModel.onAppResumed()
     }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader("Calendar") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !showWeek,
-                    onClick = { if (showWeek) viewModel.toggleWeekView() },
-                    label = { Text("Today") },
-                )
-                FilterChip(
-                    selected = showWeek,
-                    onClick = { if (!showWeek) viewModel.toggleWeekView() },
-                    label = { Text("Week") },
-                )
-            }
-        }
+    // Each day or week opens at the top, not where the previous one was scrolled to.
+    val listState = key(showWeek, weekOffset) { rememberLazyListState() }
+    ScrollToTopOnTabReselect(CalendarRoute, listState)
 
-        if (showWeek) {
-            val weekStart by viewModel.weekStartDate.collectAsState()
-            val weekLabel =
-                remember(weekStart) {
-                    val formatter = DateTimeFormatter.ofPattern("MMM d")
-                    "${weekStart.format(formatter)} - ${weekStart.plusDays(6).format(formatter)}"
-                }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { viewModel.previousWeek() }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous week")
-                }
-                Text(
-                    weekLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                )
-                IconButton(onClick = { viewModel.nextWeek() }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next week")
+    GlassHeaderScaffold(
+        scrolled = listState.canScrollBackward,
+        header = {
+            ScreenHeader("Calendar") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showWeek,
+                        onClick = { if (showWeek) viewModel.toggleWeekView() },
+                        label = { Text("Today") },
+                    )
+                    FilterChip(
+                        selected = showWeek,
+                        onClick = { if (!showWeek) viewModel.toggleWeekView() },
+                        label = { Text("Week") },
+                    )
                 }
             }
-        }
 
+            if (showWeek) {
+                val weekStart by viewModel.weekStartDate.collectAsState()
+                val weekLabel =
+                    remember(weekStart) {
+                        val formatter = DateTimeFormatter.ofPattern("MMM d")
+                        "${weekStart.format(formatter)} - ${weekStart.plusDays(6).format(formatter)}"
+                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { viewModel.previousWeek() }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous week")
+                    }
+                    Text(
+                        weekLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    IconButton(onClick = { viewModel.nextWeek() }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next week")
+                    }
+                }
+            }
+        },
+    ) { padding ->
         val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomPadding = BottomNavHeight + systemNavInset
+        val topPadding = padding.calculateTopPadding()
 
         if (isLoading && events.isEmpty()) {
-            LoadingScreen(Modifier.weight(1f).padding(bottom = bottomPadding))
+            LoadingScreen(Modifier.padding(top = topPadding, bottom = bottomPadding))
         } else if (events.isEmpty()) {
             EmptyScreen(
                 title = if (showWeek) "No events this week" else "No events today",
                 subtitle = "Your schedule is clear!",
                 icon = Icons.Default.CalendarMonth,
-                modifier = Modifier.weight(1f).padding(bottom = bottomPadding),
+                modifier = Modifier.padding(top = topPadding, bottom = bottomPadding),
             )
         } else {
             val grouped = remember(events) { events.groupBy { it.startTime.toLocalDate() } }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = BottomNavHeight + systemNavInset),
+                contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
             ) {
                 grouped.forEach { (date, dayEvents) ->
                     item(contentType = "dateHeader") {

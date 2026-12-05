@@ -14,6 +14,7 @@ import com.squads.app.data.TrouterClient
 import com.squads.app.data.escapeForTeamsHtml
 import com.squads.app.data.repository.ChatRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,6 +110,7 @@ class ChatsViewModel
             _chats.value = emptyList()
             _messages.value = emptyList()
             _selectedChat.value = null
+            _messagesLoading.value = false
             _error.value = null
             _presenceMap.value = emptyMap()
             _typingSenders.value = emptyMap()
@@ -128,6 +130,7 @@ class ChatsViewModel
             _chats.value = emptyList()
             _messages.value = emptyList()
             _selectedChat.value = null
+            _messagesLoading.value = false
             _presenceMap.value = emptyMap()
             _typingSenders.value = emptyMap()
         }
@@ -244,6 +247,7 @@ class ChatsViewModel
                         if (chatId != _selectedChat.value?.id) return@launch
                         try {
                             val fresh = chatRepository.refreshMessages(chatId)
+                            if (chatId != _selectedChat.value?.id) return@launch
                             _messages.value = mergeWithOptimistic(fresh)
                         } catch (e: Exception) {
                             Log.w(TAG, "Trouter message refresh failed", e)
@@ -274,15 +278,30 @@ class ChatsViewModel
             _messagesLoading.value = true
             viewModelScope.launch {
                 try {
+                    // Show what we saved last time at once, then replace it with the server's answer.
+                    // Local copies are left out: Room keeps them without their client id, so no echo would replace them.
+                    val cached =
+                        try {
+                            chatRepository.cachedMessages(chat.id).filterNot { it.id.startsWith(LOCAL_ID_PREFIX) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to read cached messages", e)
+                            emptyList()
+                        }
+                    if (_selectedChat.value?.id != chat.id) return@launch
+                    if (cached.isNotEmpty() && _messages.value.isEmpty()) _messages.value = cached
                     val msgs = chatRepository.refreshMessages(chat.id)
+                    // The user may have opened another chat while this one was loading.
+                    if (_selectedChat.value?.id != chat.id) return@launch
                     _messages.value = mergeWithOptimistic(msgs)
                     if (chat.isUnread) {
                         chatRepository.markChatAsRead(chat.id, msgs.lastOrNull()?.id)
                     }
                 } catch (e: Exception) {
-                    _error.value = "Failed to load messages: ${e.message}"
+                    if (_selectedChat.value?.id == chat.id) _error.value = "Failed to load messages: ${e.message}"
                 } finally {
-                    _messagesLoading.value = false
+                    if (_selectedChat.value?.id == chat.id) _messagesLoading.value = false
                 }
             }
             startMessagePolling(chat.id)
@@ -370,6 +389,16 @@ class ChatsViewModel
         fun stopMessagePolling() {
             messagePollingJob?.cancel()
             messagePollingJob = null
+        }
+
+        /** Stops polling only if [chatId] is still the open chat, so a page that closes late cannot stop the next one. */
+        fun stopMessagePolling(chatId: String) {
+            if (_selectedChat.value?.id == chatId) stopMessagePolling()
+        }
+
+        /** Restarts polling for the open chat when its page comes back, for example after a screen rotation. */
+        fun resumeMessagePolling(chatId: String) {
+            if (_selectedChat.value?.id == chatId && messagePollingJob?.isActive != true) startMessagePolling(chatId)
         }
 
         fun sendMessage(

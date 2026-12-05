@@ -28,6 +28,9 @@ interface ChatDao {
     @Query("UPDATE chats SET isUnread = 0 WHERE id = :chatId")
     suspend fun markChatAsRead(chatId: String)
 
+    @Query("SELECT * FROM messages WHERE chatId = :chatId ORDER BY timestampEpoch")
+    suspend fun getMessages(chatId: String): List<ChatMessageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessages(messages: List<ChatMessageEntity>)
 

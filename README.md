@@ -1,6 +1,6 @@
 # Squads
 
-A native Android client for Microsoft Teams & Outlook — built with Jetpack Compose and Material 3.
+A native Android client for Microsoft Teams & Outlook — built with Jetpack Compose and Material 3 Expressive.
 
 Squads lets you access your chats, emails, calendar, and teams through a clean, fast, alternative interface. It authenticates via Microsoft's device code OAuth flow and talks directly to the Graph API and Teams APIs.
 
@@ -46,12 +46,15 @@ On first launch, sign in with a Microsoft work/school account via the device cod
 
 Debug builds install as **Squads Dev** (`com.squads.app.dev`) alongside the release version, so you can run both without losing your login session.
 
+To judge performance, run `just install-release-dev`. It installs a minified release build under the same **Squads Dev** name and package.
+
 ## Development
 
 ```bash
 just              # list all available commands
 just build        # build debug APK
 just release      # build release APK
+just install-release-dev  # install a release-speed build as Squads Dev
 just run          # build + install + launch
 just lint         # run lint checks
 just ktlint       # check code style
@@ -70,7 +73,7 @@ just ship 0.3.0   # bump version, tag, and push
 
 | Layer | Tech |
 |-------|------|
-| UI | Jetpack Compose, Material 3 |
+| UI | Jetpack Compose, Material 3 Expressive |
 | Navigation | Navigation 3 (type-safe routes, kotlinx.serialization) |
 | Architecture | MVVM, StateFlow, coroutines |
 | Networking | OkHttp 5 |
@@ -80,7 +83,7 @@ just ship 0.3.0   # bump version, tag, and push
 | Auth | Microsoft OAuth device code flow |
 | API | Microsoft Graph, Teams Chat Service, Trouter |
 | HTML | Jsoup |
-| Effects | Haze (glassmorphism nav bar) |
+| Effects | Haze (glass headers and nav bar) |
 | Performance | Baseline profiles |
 | Splash | AndroidX SplashScreen |
 | Linter | ktlint via ktlint-gradle |
@@ -105,7 +108,7 @@ app/src/main/java/com/squads/app/
 │   ├── components/ # Shared UI (Avatar, ChatAvatar, ScreenHeader, badges)
 │   ├── mail/       # Mail list, folder chips & HTML detail (WebView)
 │   ├── navigation/ # Navigation graph & type-safe routes
-│   ├── profile/    # Profile & settings
+│   ├── profile/    # Settings and sign out
 │   ├── search/     # Search screen
 │   ├── teams/      # Teams, channels, messages
 │   └── theme/      # Colors, typography

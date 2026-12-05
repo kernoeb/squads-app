@@ -11,6 +11,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Size
 import com.squads.app.data.MailImportance
@@ -95,17 +99,23 @@ fun ReactionChip(
     ) {
         if (imageUrl != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SubcomposeAsyncImage(
-                    model =
-                        ImageRequest
-                            .Builder(LocalContext.current)
-                            .data(imageUrl)
-                            .size(Size(54, 54))
-                            .build(),
-                    contentDescription = emoji,
-                    modifier = Modifier.size(18.dp),
-                    error = { Text(emoji, fontSize = 13.sp) },
-                )
+                // A plain AsyncImage with its own error state stays cheap in a long message list.
+                var failed by remember(imageUrl) { mutableStateOf(false) }
+                if (failed) {
+                    Text(emoji, fontSize = 13.sp)
+                } else {
+                    AsyncImage(
+                        model =
+                            ImageRequest
+                                .Builder(LocalContext.current)
+                                .data(imageUrl)
+                                .size(Size(54, 54))
+                                .build(),
+                        contentDescription = emoji,
+                        modifier = Modifier.size(18.dp),
+                        onError = { failed = true },
+                    )
+                }
                 if (count > 1) {
                     Spacer(Modifier.width(4.dp))
                     Text(

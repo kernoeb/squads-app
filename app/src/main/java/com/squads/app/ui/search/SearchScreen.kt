@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,38 +39,51 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.squads.app.data.SearchResult
 import com.squads.app.data.SearchResultType
+import com.squads.app.ui.components.GlassHeaderScaffold
+import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.ScreenHeader
+import com.squads.app.ui.components.ScrollToTopOnTabReselect
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.SearchViewModel
+import com.squads.app.ui.navigation.Search as SearchRoute
 
 @Composable
 fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
     val query by viewModel.query.collectAsState()
     val results by viewModel.results.collectAsState()
+    val isSearching by viewModel.isSearching.collectAsState()
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader("Search")
+    val listState = rememberLazyListState()
+    ScrollToTopOnTabReselect(SearchRoute, listState)
+    LaunchedEffect(query) { listState.scrollToItem(0) }
 
-        OutlinedTextField(
-            value = query,
-            onValueChange = { viewModel.search(it) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            placeholder = { Text("Search chats, mail, calendar...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            shape = MaterialTheme.shapes.large,
-            colors =
-                OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                ),
-            singleLine = true,
-        )
+    GlassHeaderScaffold(
+        scrolled = listState.canScrollBackward,
+        header = {
+            ScreenHeader("Search")
 
-        Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { viewModel.search(it) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                placeholder = { Text("Search chats, mail, calendar...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                shape = MaterialTheme.shapes.large,
+                colors =
+                    OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    ),
+                singleLine = true,
+            )
 
+            Spacer(Modifier.height(12.dp))
+        },
+    ) { padding ->
+        val topPadding = padding.calculateTopPadding()
         if (query.isBlank()) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
+                modifier = Modifier.fillMaxSize().padding(top = topPadding).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(48.dp))
@@ -86,9 +100,11 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        } else if (isSearching && results.isEmpty()) {
+            LoadingScreen(Modifier.padding(top = topPadding))
         } else if (results.isEmpty()) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
+                modifier = Modifier.fillMaxSize().padding(top = topPadding).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(48.dp))
@@ -101,7 +117,9 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
         } else {
             val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
-                contentPadding = PaddingValues(bottom = BottomNavHeight + systemNavInset),
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = topPadding, bottom = BottomNavHeight + systemNavInset),
             ) {
                 items(results, key = { "${it.type}-${it.id}" }, contentType = { it.type }) { result ->
                     SearchResultRow(result)

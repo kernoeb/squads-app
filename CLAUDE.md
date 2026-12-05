@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 just run          # build + install + launch on connected device
 just build        # debug APK
 just release      # release APK (minified + R8)
+just install-release-dev  # release-speed build installed as com.squads.app.dev
 just format       # auto-format with ktlint
 just ktlint       # check code style
 just lint         # Android lint
@@ -21,7 +22,7 @@ just ship 0.3.0   # bump version, tag, and push
 
 Gradle directly: `./gradlew assembleDebug`, `./gradlew installDebug`, `./gradlew ktlintCheck`.
 
-**Build variants**: Debug builds use `applicationIdSuffix = ".dev"` (`com.squads.app.dev`) so dev and production versions can coexist on the same device. Debug shows as "Squads Dev" in the launcher. Auth tokens are isolated per variant (separate SharedPreferences). Maestro flows and justfile commands target the `.dev` package. When launching via adb, the activity class keeps the original package: `adb shell am start -n com.squads.app.dev/com.squads.app.MainActivity` (not `com.squads.app.dev.MainActivity`).
+**Build variants**: Debug builds use `applicationIdSuffix = ".dev"` (`com.squads.app.dev`) so dev and production versions can coexist on the same device. Debug shows as "Squads Dev" in the launcher. The `releaseDev` build type copies `release` (minified, R8) with the same `.dev` package and dev resources, and is profileable: use it to measure performance. Auth tokens are isolated per variant (separate SharedPreferences). Maestro flows and justfile commands target the `.dev` package. When launching via adb, the activity class keeps the original package: `adb shell am start -n com.squads.app.dev/com.squads.app.MainActivity` (not `com.squads.app.dev.MainActivity`).
 
 Maestro binary: `~/.maestro/bin/maestro` (not in PATH). Run individual flows with `~/.maestro/bin/maestro test .maestro/<flow>.yaml`.
 
@@ -43,14 +44,15 @@ MVVM with Jetpack Compose. Single-activity app (`MainActivity`) → `SquadsApp()
 
 ## Key Conventions
 
-- **Compose**: Material 3 with Inter font (Google Fonts). Haze library for glassmorphism nav bar.
-- **Shared components** live in `ui/components/` — `Avatar`, `GroupAvatar`, `ScreenHeader`, `UnreadBadge`, `PresenceBadge`, `LoadingScreen`, etc. Use `ScreenHeader(title, actions)` for tab headers (ensures consistent 48dp min height).
+- **Compose**: Material 3 Expressive (`MaterialExpressiveTheme`, expressive motion) with Inter font (Google Fonts). Haze library for the glass nav bar and headers.
+- **Tab screens** use `GlassHeaderScaffold(header, scrolled)`: a fixed header whose blur fades in once the list scrolls, with the header height passed to the content as top padding. Call `ScrollToTopOnTabReselect(route, listState)` so tapping the current tab scrolls back to the top. Tab switches have no animation; detail pages (chat, mail, settings) slide in from the right.
+- **Shared components** live in `ui/components/` — `Avatar`, `GroupAvatar`, `ScreenHeader`, `UnreadBadge`, `PresenceBadge`, `LoadingScreen`, etc. Use `ScreenHeader(title, actions)` for tab headers (48dp minimum content height, 64dp with padding).
 - **ktlint**: Android mode, Composable function naming rule suppressed (`.editorconfig`). Run `just format` before committing.
 - **DI**: Hilt. `@HiltViewModel` on ViewModels, `AppModule` provides OkHttpClient, ImageLoader (Coil 3 with auth interceptor), Room DB, and DAOs.
 - **ProGuard**: Release builds minified. Rules in `app/proguard-rules.pro` keep data models, Hilt, Room, Nav3, and Jsoup classes.
 - **Optimistic UI**: Chat messages sent locally with `id="local-{clientMessageId}"` before API confirmation. The same id goes to Teams as `clientmessageid`, and the echo is matched on it (`viewmodel/OptimisticMerge.kt`). Opening a chat marks it as read locally (Room) then sends consumption horizon to the API. Send via `sendTextMessage()`/`sendHtmlMessage()` (typed API, no boolean toggle).
 - **Presence**: Type-safe `PresenceAvailability` enum (in `Models.kt`) with `fromString()`, `displayName`, and `isOnline`. `Avatar` accepts an optional `presence: PresenceAvailability?` to overlay a `PresenceBadge`. Presence data flows through `ChatsViewModel.presenceMap: Map<String, PresenceAvailability>` fed by two sources: (1) real-time Trouter subscription via UPS pubsub, and (2) 5-minute polling fallback. The Trouter subscription is established on connect by `onTrouterConnected()` and re-established on reconnect.
-- **ChatDetailScreen**: Split into `ChatDetailScreen.kt` (~310 LOC), `ChatDetailComponents.kt` (message bubbles, input bar), and `ImageViewer.kt`. `ChatAvatar` composable (in `ui/components/`) deduplicates GroupAvatar/Avatar selection logic.
+- **ChatDetailScreen**: Opening a chat shows cached Room messages first, then the network result. `ChatSkeleton` fills the page until the slide-in ends and messages exist. Split into `ChatDetailScreen.kt` (~310 LOC), `ChatDetailComponents.kt` (message bubbles, input bar), and `ImageViewer.kt`. `ChatAvatar` composable (in `ui/components/`) deduplicates GroupAvatar/Avatar selection logic.
 - **HTML messages**: Teams messages are HTML. `HtmlParser` extracts text, `EmojiManager` normalizes emoji rendering. Replies use `<blockquote>` formatting.
 - **Mail**: `MailApi` handles folders, messages, and detail (with inline CID attachment resolution). `MailScreen` has folder chips (`FilterChip` in `LazyRow`), mail list, and `MailDetailScreen` with a WebView for rich HTML rendering (dark mode aware, auth token injection for inline images). `MailViewModel` tracks `currentFolderId`; Room observes by folder via `flatMapLatest`.
 - **Teams threads**: `ChannelMessage` has `subject` and `replies: List<ChannelMessage>` (computed `replyCount`). `TeamsScreen` shows thread subjects and expandable reply sections with `AnimatedVisibility`.

@@ -2,6 +2,9 @@ package com.squads.app.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -15,14 +18,15 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -41,6 +45,7 @@ import com.squads.app.ui.chats.ChatDetailScreen
 import com.squads.app.ui.chats.ChatsScreen
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.LocalIsOnline
+import com.squads.app.ui.components.LocalTabReselects
 import com.squads.app.ui.mail.MailDetailScreen
 import com.squads.app.ui.mail.MailScreen
 import com.squads.app.ui.navigation.ChatDetail
@@ -62,9 +67,20 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.squads.app.ui.navigation.Calendar as CalendarRoute
 import com.squads.app.ui.navigation.Search as SearchRoute
 import com.squads.app.ui.navigation.Teams as TeamsRoute
+
+// Detail pages slide in, mirroring the back slide. The chat builds its messages only once
+// the slide ends, so it uses a tween, which ends on time.
+private val slideInFromRight =
+    NavDisplay.transitionSpec {
+        slideInHorizontally(tween(DETAIL_SLIDE_MS)) { it } togetherWith
+            slideOutHorizontally(tween(DETAIL_SLIDE_MS)) { -it }
+    }
+
+private const val DETAIL_SLIDE_MS = 300
 
 private data class BottomNavItem(
     val route: NavKey,
@@ -118,6 +134,7 @@ private fun MainApp(authViewModel: AuthViewModel) {
     val view = LocalView.current
     val hazeState = remember { HazeState() }
     val isOnline by authViewModel.isOnline.collectAsState()
+    val tabReselects = remember { MutableSharedFlow<NavKey>(extraBufferCapacity = 1) }
 
     val showBottomBar by remember {
         derivedStateOf {
@@ -127,13 +144,13 @@ private fun MainApp(authViewModel: AuthViewModel) {
     }
 
     @Suppress("UnusedMaterial3ScaffoldPaddingParameter")
-    CompositionLocalProvider(LocalIsOnline provides isOnline) {
+    CompositionLocalProvider(LocalIsOnline provides isOnline, LocalTabReselects provides tabReselects) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             bottomBar = {
                 if (showBottomBar) {
                     val hazeStyle = CupertinoMaterials.regular()
-                    NavigationBar(
+                    ShortNavigationBar(
                         containerColor = Color.Transparent,
                         modifier =
                             Modifier.hazeBlur(
@@ -142,17 +159,21 @@ private fun MainApp(authViewModel: AuthViewModel) {
                             ),
                     ) {
                         bottomNavItems.forEach { item ->
-                            NavigationBarItem(
+                            ShortNavigationBarItem(
                                 icon = { Icon(item.icon, contentDescription = item.label) },
                                 label = { Text(item.label) },
                                 selected = item.route == navigationState.topLevelRoute,
                                 onClick = {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    navigator.navigate(item.route)
+                                    if (item.route == navigationState.topLevelRoute) {
+                                        tabReselects.tryEmit(item.route)
+                                    } else {
+                                        navigator.navigate(item.route)
+                                    }
                                 },
                                 colors =
-                                    NavigationBarItemDefaults.colors(
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    ShortNavigationBarItemDefaults.colors(
+                                        selectedIndicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                                     ),
                             )
                         }
@@ -184,10 +205,16 @@ private fun MainApp(authViewModel: AuthViewModel) {
                         }
 
                         entry<ChatDetail>(
-                            metadata = parentMetadata(CHATS_CONTENT_KEY),
-                        ) {
+                            metadata = parentMetadata(CHATS_CONTENT_KEY) + slideInFromRight,
+                        ) { route ->
                             Surface(modifier = Modifier.fillMaxSize()) {
                                 val chatsViewModel: ChatsViewModel = hiltViewModel()
+                                // A system back gesture skips onBack: stop polling when the page leaves instead.
+                                // A rotation also disposes the page, so polling starts again when it comes back.
+                                DisposableEffect(route.chatId) {
+                                    chatsViewModel.resumeMessagePolling(route.chatId)
+                                    onDispose { chatsViewModel.stopMessagePolling(route.chatId) }
+                                }
                                 ChatDetailScreen(
                                     viewModel = chatsViewModel,
                                     onBack = {
@@ -211,7 +238,7 @@ private fun MainApp(authViewModel: AuthViewModel) {
                         }
 
                         entry<MailDetail>(
-                            metadata = parentMetadata(MAIL_CONTENT_KEY),
+                            metadata = parentMetadata(MAIL_CONTENT_KEY) + slideInFromRight,
                         ) {
                             val mailViewModel: MailViewModel = hiltViewModel()
                             val goBack = {
@@ -241,7 +268,7 @@ private fun MainApp(authViewModel: AuthViewModel) {
                         entry<TeamsRoute> { TeamsScreen() }
                         entry<SearchRoute> { SearchScreen() }
 
-                        entry<Profile> {
+                        entry<Profile>(metadata = slideInFromRight) {
                             Surface(modifier = Modifier.fillMaxSize()) {
                                 ProfileScreen(
                                     authViewModel = authViewModel,
@@ -254,6 +281,8 @@ private fun MainApp(authViewModel: AuthViewModel) {
                 NavDisplay(
                     entries = navigationState.toDecoratedEntries(provider),
                     onBack = { navigator.goBack() },
+                    // Tabs switch at once, as in most apps. Detail pages bring their own slide.
+                    transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
                     popTransitionSpec = {
                         slideInHorizontally(initialOffsetX = { -it }) togetherWith
                             slideOutHorizontally(targetOffsetX = { it })
