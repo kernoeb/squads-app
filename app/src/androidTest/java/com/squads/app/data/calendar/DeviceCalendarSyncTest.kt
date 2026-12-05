@@ -16,7 +16,10 @@ class DeviceCalendarSyncTest {
     @get:Rule
     val permissions: GrantPermissionRule = GrantPermissionRule.grant(*DeviceCalendarSync.PERMISSIONS)
 
-    private val sync = DeviceCalendarSync(InstrumentationRegistry.getInstrumentation().targetContext)
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    // Its own account, so the test never deletes the calendar the dev app syncs.
+    private val sync = DeviceCalendarSync(context, "${context.packageName}.test")
 
     private fun event(
         id: String,

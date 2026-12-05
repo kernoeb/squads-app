@@ -52,7 +52,8 @@ class CalendarSyncScheduler
             )
             workManager.enqueueUniqueWork(
                 ONE_TIME_WORK,
-                ExistingWorkPolicy.KEEP,
+                // KEEP would leave a retry waiting in backoff, so opening the app would not sync.
+                ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<CalendarSyncWorker>().setConstraints(constraints).build(),
             )
         }
