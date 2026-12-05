@@ -138,16 +138,17 @@ class TeamsApiClient
         internal suspend fun httpGet(
             url: String,
             token: String,
+            headers: Map<String, String> = emptyMap(),
         ): String =
             withContext(Dispatchers.IO) {
-                val request =
+                val builder =
                     Request
                         .Builder()
                         .url(url)
                         .header("Authorization", "Bearer $token")
                         .header("User-Agent", USER_AGENT)
-                        .build()
-                httpClient.newCall(request).execute().use { response ->
+                headers.forEach { (k, v) -> builder.header(k, v) }
+                httpClient.newCall(builder.build()).execute().use { response ->
                     val body = response.body.string()
                     if (!response.isSuccessful) {
                         throw HttpException.fromResponse(response.code, body)
@@ -194,12 +195,16 @@ class TeamsApiClient
         internal suspend fun authenticatedGet(
             url: String,
             scope: String,
+            headers: Map<String, String> = emptyMap(),
         ): String {
             val token = getToken(scope)
-            return httpGet(url, token)
+            return httpGet(url, token, headers)
         }
 
-        internal suspend fun graphGet(path: String) = authenticatedGet(path, SCOPE_GRAPH)
+        internal suspend fun graphGet(
+            path: String,
+            headers: Map<String, String> = emptyMap(),
+        ) = authenticatedGet(path, SCOPE_GRAPH, headers)
 
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)

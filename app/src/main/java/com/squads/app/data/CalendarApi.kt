@@ -1,7 +1,10 @@
 package com.squads.app.data
 
+import com.squads.app.data.calendar.CalendarChange
+import com.squads.app.data.calendar.parseCalendarItems
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -56,4 +59,50 @@ class CalendarApi
                 )
             }
         }
+
+        /**
+         * Changes to the calendar since [deltaLink], or every event in [from]..[to] when it is null.
+         * Throws [HttpException] with code 410 when Graph has dropped the delta state.
+         */
+        suspend fun getEventChanges(
+            deltaLink: String?,
+            from: Instant,
+            to: Instant,
+        ): EventChanges {
+            check(!api.isDemoMode) { "No calendar sync in demo mode" }
+            var url =
+                deltaLink ?: (
+                    "https://graph.microsoft.com/v1.0/me/calendarView/delta" +
+                        "?startDateTime=${DateTimeFormatter.ISO_INSTANT.format(from)}" +
+                        "&endDateTime=${DateTimeFormatter.ISO_INSTANT.format(to)}"
+                )
+            val items = mutableListOf<JSONObject>()
+            repeat(MAX_DELTA_PAGES) {
+                // The next link comes from the response, so never send our token anywhere else.
+                require(url.startsWith(GRAPH_PREFIX)) { "Unexpected delta link host" }
+                val page = JSONObject(api.graphGet(url, DELTA_HEADERS))
+                items += (page.optJSONArray("value") ?: JSONArray()).objects()
+                val next = page.str("@odata.nextLink")
+                if (next.isEmpty()) {
+                    val newDeltaLink = page.str("@odata.deltaLink")
+                    check(newDeltaLink.isNotEmpty()) { "Graph sent no delta link" }
+                    val parsed = parseCalendarItems(items)
+                    return EventChanges(parsed.changes, newDeltaLink, parsed.needsFullSync)
+                }
+                url = next
+            }
+            error("Too many delta pages")
+        }
+
+        private companion object {
+            const val GRAPH_PREFIX = "https://graph.microsoft.com/"
+            const val MAX_DELTA_PAGES = 100
+            val DELTA_HEADERS = mapOf("Prefer" to "outlook.timezone=\"UTC\", odata.maxpagesize=100")
+        }
     }
+
+data class EventChanges(
+    val changes: List<CalendarChange>,
+    val deltaLink: String,
+    val needsFullSync: Boolean = false,
+)
