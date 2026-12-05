@@ -66,7 +66,7 @@ When a series changes, the sync runs a full sync, because a later delta may not 
 
 Each event also gets the Outlook reminder (`isReminderOn` and `reminderMinutesBeforeStart`) as a row in `Reminders`, so the calendar app alerts you at the same time as Outlook.
 
-The calendar's account name is the package name. The dev build (`com.squads.app.dev`) and the release build then each have their own calendar and never delete each other's.
+The calendar account name is a fixed string per build, "Squads" or "Squads Dev", from `calendar_account_name`. Each build then has its own calendar and never deletes the other one. Google Calendar shows this name under Settings > Manage accounts > Non-Google accounts, where the user must turn the calendar on: it is off by default. The Profile screen says so once sync is on.
 
 ### New `CalendarSyncWorker`
 

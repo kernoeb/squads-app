@@ -12,6 +12,7 @@ import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Reminders
 import androidx.core.content.ContextCompat
+import com.squads.app.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.Mutex
 import javax.inject.Inject
@@ -23,11 +24,11 @@ class DeviceCalendarSync(
     private val context: Context,
     private val accountName: String,
 ) {
-    // The package name keeps the dev and release builds from sharing one calendar.
+    // Each build has its own name, so dev and release never share one calendar.
     @Inject
     constructor(
         @ApplicationContext context: Context,
-    ) : this(context, context.packageName)
+    ) : this(context, context.getString(R.string.calendar_account_name))
 
     /** Held while the calendar is written or deleted, so two syncs never insert the same event. */
     val lock = Mutex()

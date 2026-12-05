@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Squads</string>
+    <!-- The calendar account ID: changing it leaves the old calendar on the phone. -->
+    <string name="calendar_account_name" translatable="false">Squads</string>
 </resources>

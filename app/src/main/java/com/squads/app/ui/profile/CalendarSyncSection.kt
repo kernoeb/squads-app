@@ -19,9 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.squads.app.R
 import com.squads.app.data.calendar.DeviceCalendarSync
 import com.squads.app.data.toDateTimeString
 import com.squads.app.viewmodel.CalendarSyncViewModel
@@ -35,6 +37,7 @@ fun CalendarSyncSection(viewModel: CalendarSyncViewModel = hiltViewModel()) {
     val lastSyncAt by viewModel.lastSyncAt.collectAsState()
     val lastError by viewModel.lastError.collectAsState()
     var permissionRefused by remember { mutableStateOf(false) }
+    val accountName = stringResource(R.string.calendar_account_name)
 
     val permissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -75,6 +78,14 @@ fun CalendarSyncSection(viewModel: CalendarSyncViewModel = hiltViewModel()) {
                         else -> permissionLauncher.launch(DeviceCalendarSync.PERMISSIONS)
                     }
                 },
+            )
+        }
+        if (enabled) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "In Google Calendar, go to Settings > Manage accounts and turn on $accountName.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         val error =

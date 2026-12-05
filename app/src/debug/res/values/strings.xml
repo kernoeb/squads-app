@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Squads Dev</string>
+    <string name="calendar_account_name" translatable="false">Squads Dev</string>
 </resources>
