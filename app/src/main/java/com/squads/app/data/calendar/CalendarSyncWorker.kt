@@ -13,6 +13,7 @@ import com.squads.app.data.SessionExpiredException
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -40,7 +41,8 @@ class CalendarSyncWorker
                 return Result.failure()
             }
             return try {
-                sync()
+                // The periodic and the one-time job can overlap. One at a time, so an older fetch never lands last.
+                syncMutex.withLock { sync() }
                 Result.success()
             } catch (_: SessionExpiredException) {
                 scheduler.disable()
@@ -119,6 +121,7 @@ class CalendarSyncWorker
             private const val TAG = "CalendarSync"
             private const val DAYS_BEFORE = 7L
             private const val DAYS_AFTER = 28L
+            private val syncMutex = Mutex()
 
             // A delta link keeps the window of its first request, so a daily full sync moves it forward.
             private const val FULL_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000L

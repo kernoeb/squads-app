@@ -125,12 +125,9 @@ fun parseCalendarItems(
                 item.str("type") == "seriesMaster" -> null
                 item.str("type") == "occurrence" -> {
                     val master = masters[item.str("seriesMasterId")]
-                    if (master == null) {
-                        orphanOccurrence = true
-                        null
-                    } else {
-                        parseCalendarChange(occurrenceWithDetails(master, item), deviceZone)
-                    }
+                    if (master == null) orphanOccurrence = true
+                    // Without its master, keep the meeting with its own times: an untitled event beats a missing one.
+                    parseCalendarChange(if (master == null) item else occurrenceWithDetails(master, item), deviceZone)
                 }
                 else -> parseCalendarChange(item, deviceZone)
             }

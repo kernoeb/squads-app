@@ -273,9 +273,12 @@ class CalendarChangesTest {
     }
 
     @Test
-    fun `occurrence without its master asks for a full sync`() {
+    fun `occurrence without its master is kept and asks for a full sync`() {
         val parsed = parseCalendarItems(listOf(occurrence("o1", masterId = "gone")))
-        assertTrue(parsed.changes.isEmpty())
+        val e = (parsed.changes.single() as CalendarChange.Upsert).event
+        assertEquals("o1", e.syncId)
+        assertEquals("(No subject)", e.title)
+        assertEquals(millis("2026-12-16T12:00:00Z"), e.startMillis)
         assertTrue(parsed.needsFullSync)
     }
 

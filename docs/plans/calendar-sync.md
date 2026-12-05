@@ -10,8 +10,8 @@ An optional setting, off by default, copies your Microsoft 365 events into a rea
 
 ## How it works for the user
 
-1. You turn on "Sync calendar to this device" in Profile. Android asks for the calendar permissions.
-2. Squads creates a local calendar, named something like "Squads (work)". It belongs to a local account, so you do not need an Android account or a sign-in.
+1. You turn on "Sync to device calendar" in Profile. Android asks for the calendar permissions.
+2. Squads creates a local calendar, named "Squads", or "Squads Dev" in a debug build. It belongs to a local account, so you do not need an Android account or a sign-in.
 3. Squads syncs:
    - every 15 minutes while you have a network connection
    - at once when you open the app
@@ -62,7 +62,7 @@ Graph already splits recurring meetings into single occurrences, so each one is 
 - it sends each series master, dated at the start of the series, so we never write it as an event
 - it sends a plain occurrence with only its id and times, so the occurrence takes its title, place and reminder from its master
 
-When a series changes, the sync runs a full sync, because a later delta may not send the master again. Cancelled events are deleted. The join URL goes in the description, so calendar apps show it.
+When a series changes, the sync runs a full sync, because a later delta may not send the master again. If an occurrence still comes without its master, it is kept with its own times and "(No subject)": an untitled meeting is better than a missing one. Cancelled events are deleted. The join URL goes in the description, so calendar apps show it.
 
 Each event also gets the Outlook reminder (`isReminderOn` and `reminderMinutesBeforeStart`) as a row in `Reminders`, so the calendar app alerts you at the same time as Outlook.
 
@@ -88,6 +88,8 @@ To check: the worker starts with no UI. `TeamsApiClient` starts active and `Auth
 ### Logout and session expiry
 
 `AuthViewModel.clearStoredData()` cancels the work, deletes the calendar and clears `SyncSettings`. Without this, work events would stay in the system calendar after logout, while the app already wipes its own data.
+
+One limit: Android needs the calendar permission to delete the calendar. If the user removes the permission while sync is on, logout cannot delete it, and the events stay until the user deletes the calendar or gives the permission back.
 
 ## Tests
 

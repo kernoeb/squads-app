@@ -50,6 +50,8 @@ class SyncSettings
         }
 
         fun onError(message: String) {
+            // A sync that fails after the switch is turned off must not show its error on the next enable.
+            if (!_enabled.value) return
             prefs.edit { putString(KEY_LAST_ERROR, message) }
             _lastError.value = message
         }
