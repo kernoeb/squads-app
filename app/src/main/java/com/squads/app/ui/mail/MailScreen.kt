@@ -4,6 +4,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
@@ -43,8 +45,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,10 +65,12 @@ import com.squads.app.data.toRelativeTime
 import com.squads.app.ui.components.Avatar
 import com.squads.app.ui.components.GlassHeaderScaffold
 import com.squads.app.ui.components.ImportanceBadge
-import com.squads.app.ui.components.LoadingScreen
+import com.squads.app.ui.components.KeepAtTopOnPrepend
+import com.squads.app.ui.components.ListSkeleton
 import com.squads.app.ui.components.ScreenHeader
 import com.squads.app.ui.components.ScrollToTopOnTabReselect
 import com.squads.app.ui.components.UnreadBadge
+import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.navigation.MailList
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.MailViewModel
@@ -78,31 +85,32 @@ fun MailScreen(
     val folders by viewModel.folders.collectAsState()
     val currentFolderId by viewModel.currentFolderId.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val foldersLoading by viewModel.foldersLoading.collectAsState()
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.onAppResumed()
     }
 
-    if (isLoading && messages.isEmpty() && folders.isEmpty()) {
-        LoadingScreen()
-    } else {
-        MailListScreen(
-            messages = messages,
-            folders = folders,
-            currentFolderId = currentFolderId,
-            onFolderClick = { viewModel.switchFolder(it) },
-            onMailClick = { mail ->
-                viewModel.selectMail(mail)
-                onMailClick()
-            },
-        )
-    }
+    MailListScreen(
+        messages = messages,
+        folders = folders,
+        foldersLoading = foldersLoading,
+        isLoading = isLoading || foldersLoading,
+        currentFolderId = currentFolderId,
+        onFolderClick = { viewModel.switchFolder(it) },
+        onMailClick = { mail ->
+            viewModel.selectMail(mail)
+            onMailClick()
+        },
+    )
 }
 
 @Composable
 private fun MailListScreen(
     messages: List<MailMessage>,
     folders: List<MailFolder>,
+    foldersLoading: Boolean,
+    isLoading: Boolean,
     currentFolderId: String?,
     onFolderClick: (String) -> Unit,
     onMailClick: (MailMessage) -> Unit,
@@ -111,16 +119,34 @@ private fun MailListScreen(
 
     val listState = rememberLazyListState()
     ScrollToTopOnTabReselect(MailList, listState)
+    val showSkeleton = rememberShowSkeleton(isEmpty = messages.isEmpty(), isLoading = isLoading)
+    KeepAtTopOnPrepend(listState, messages.firstOrNull()?.id)
 
     GlassHeaderScaffold(
         scrolled = listState.canScrollBackward,
         header = {
             ScreenHeader("Mail")
-            if (folders.size > 1) {
+            // Keep the chip row while folders load, so the header height never changes.
+            if (folders.size > 1 || (folders.isEmpty() && foldersLoading)) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (folders.isEmpty()) {
+                        item {
+                            // The hidden chip gives the row the exact height of real chips.
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {},
+                                    enabled = false,
+                                    label = { Text("Inbox") },
+                                    modifier = Modifier.alpha(0f).clearAndSetSemantics {},
+                                )
+                                FolderChipsSkeleton()
+                            }
+                        }
+                    }
                     items(folders, key = { it.id }) { folder ->
                         FilterChip(
                             selected = folder.id == currentFolderId,
@@ -133,6 +159,10 @@ private fun MailListScreen(
             }
         },
     ) { padding ->
+        if (showSkeleton) {
+            ListSkeleton(PaddingValues(top = padding.calculateTopPadding()))
+            return@GlassHeaderScaffold
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -429,3 +459,21 @@ private fun MailBodyWebView(
 private fun Color.toHex(): String = String.format("#%06X", toArgb() and 0xFFFFFF)
 
 private val BODY_TAG_REGEX = Regex("""<body[^>]*>([\s\S]*)</body>""", RegexOption.IGNORE_CASE)
+
+// Grey chip shapes that hold the folder row's place while the folders load.
+@Composable
+private fun FolderChipsSkeleton(modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.surfaceContainerHigh
+    Row(modifier) {
+        listOf(64.dp, 92.dp, 72.dp, 108.dp).forEach { width ->
+            Box(
+                Modifier
+                    .width(width)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(color),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+    }
+}
