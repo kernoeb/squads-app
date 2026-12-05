@@ -126,8 +126,8 @@ private fun MailListScreen(
         scrolled = listState.canScrollBackward,
         header = {
             ScreenHeader("Mail")
-            // Keep the chip row while folders load, so the header height never changes.
-            if (folders.size > 1 || (folders.isEmpty() && foldersLoading)) {
+            // Keep the chip row while folders load and once any folder exists, so the header height stays the same.
+            if (folders.isNotEmpty() || foldersLoading) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
