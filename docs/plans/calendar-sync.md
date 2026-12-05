@@ -59,11 +59,15 @@ All `CalendarContract` code in one class:
 
 Graph already splits recurring meetings into single occurrences, so each one is a plain event and we need no recurrence rules. Cancelled events are deleted. The join URL goes in the description, so calendar apps show it.
 
+Each event also gets the Outlook reminder (`isReminderOn` and `reminderMinutesBeforeStart`) as a row in `Reminders`, so the calendar app alerts you at the same time as Outlook.
+
+The calendar's account name is the package name. The dev build (`com.squads.app.dev`) and the release build then each have their own calendar and never delete each other's.
+
 ### New `CalendarSyncWorker`
 
 A `@HiltWorker` `CoroutineWorker`, scheduled as unique periodic work every 15 minutes with a network constraint. It:
 - returns at once if the setting is off, there is no session or demo mode is on
-- runs a delta sync, or a full sync when needed
+- runs a delta sync, or a full sync when there is no delta link, the last full sync is over a day old, or the calendar was deleted outside Squads
 - returns `Result.retry()` on a network error
 - stops the work when the session is lost
 
