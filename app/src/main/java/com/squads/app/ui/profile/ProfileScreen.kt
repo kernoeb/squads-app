@@ -92,6 +92,11 @@ fun ProfileScreen(
             )
         }
 
+        if (!authViewModel.isDemoMode) {
+            Spacer(Modifier.height(24.dp))
+            CalendarSyncSection()
+        }
+
         Spacer(Modifier.weight(1f))
 
         OutlinedButton(

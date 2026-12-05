@@ -7,6 +7,7 @@ import coil3.ImageLoader
 import com.squads.app.auth.AuthManager
 import com.squads.app.data.NetworkMonitor
 import com.squads.app.data.TeamsApiClient
+import com.squads.app.data.calendar.CalendarSyncScheduler
 import com.squads.app.data.db.SquadsDatabase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,7 @@ class AuthViewModel
         private val imageLoader: ImageLoader,
         private val database: SquadsDatabase,
         private val networkMonitor: NetworkMonitor,
+        private val calendarSync: CalendarSyncScheduler,
     ) : ViewModel() {
         val isAuthenticated = authManager.isAuthenticated
         val userName = authManager.userName
@@ -86,8 +88,10 @@ class AuthViewModel
                 coroutineScope {
                     val dbJob = async { database.clearAllTables() }
                     val cacheJob = async { imageLoader.diskCache?.clear() }
+                    val calendarJob = async { calendarSync.disable() }
                     dbJob.await()
                     cacheJob.await()
+                    calendarJob.await()
                 }
             }
             imageLoader.memoryCache?.clear()
