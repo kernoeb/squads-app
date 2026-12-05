@@ -48,7 +48,11 @@ class CalendarSyncScheduler
             workManager.enqueueUniquePeriodicWork(
                 PERIODIC_WORK,
                 ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<CalendarSyncWorker>(15, TimeUnit.MINUTES).setConstraints(constraints).build(),
+                PeriodicWorkRequestBuilder<CalendarSyncWorker>(15, TimeUnit.MINUTES)
+                    // The one-time request below already syncs now.
+                    .setInitialDelay(15, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build(),
             )
             workManager.enqueueUniqueWork(
                 ONE_TIME_WORK,

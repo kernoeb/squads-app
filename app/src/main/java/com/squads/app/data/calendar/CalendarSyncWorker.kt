@@ -69,7 +69,7 @@ class CalendarSyncWorker
                     now.toEpochMilli() - settings.lastFullSyncAt > FULL_SYNC_INTERVAL_MS ||
                     withContext(Dispatchers.IO) { !deviceCalendar.calendarExists() }
 
-            val result =
+            var result =
                 try {
                     fetch(if (fullSync) null else deltaLink, now)
                 } catch (e: HttpException) {
@@ -78,6 +78,10 @@ class CalendarSyncWorker
                     fullSync = true
                     fetch(null, now)
                 }
+            if (!fullSync && result.needsFullSync) {
+                fullSync = true
+                result = fetch(null, now)
+            }
 
             withContext(Dispatchers.IO) {
                 deviceCalendar.lock.withLock {

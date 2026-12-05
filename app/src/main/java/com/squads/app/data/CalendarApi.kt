@@ -1,7 +1,7 @@
 package com.squads.app.data
 
 import com.squads.app.data.calendar.CalendarChange
-import com.squads.app.data.calendar.parseCalendarChange
+import com.squads.app.data.calendar.parseCalendarItems
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -76,17 +76,18 @@ class CalendarApi
                         "?startDateTime=${DateTimeFormatter.ISO_INSTANT.format(from)}" +
                         "&endDateTime=${DateTimeFormatter.ISO_INSTANT.format(to)}"
                 )
-            val changes = mutableListOf<CalendarChange>()
+            val items = mutableListOf<JSONObject>()
             repeat(MAX_DELTA_PAGES) {
                 // The next link comes from the response, so never send our token anywhere else.
                 require(url.startsWith(GRAPH_PREFIX)) { "Unexpected delta link host" }
                 val page = JSONObject(api.graphGet(url, DELTA_HEADERS))
-                (page.optJSONArray("value") ?: JSONArray()).objects().mapNotNullTo(changes) { parseCalendarChange(it) }
+                items += (page.optJSONArray("value") ?: JSONArray()).objects()
                 val next = page.str("@odata.nextLink")
                 if (next.isEmpty()) {
                     val newDeltaLink = page.str("@odata.deltaLink")
                     check(newDeltaLink.isNotEmpty()) { "Graph sent no delta link" }
-                    return EventChanges(changes, newDeltaLink)
+                    val parsed = parseCalendarItems(items)
+                    return EventChanges(parsed.changes, newDeltaLink, parsed.needsFullSync)
                 }
                 url = next
             }
@@ -103,4 +104,5 @@ class CalendarApi
 data class EventChanges(
     val changes: List<CalendarChange>,
     val deltaLink: String,
+    val needsFullSync: Boolean = false,
 )

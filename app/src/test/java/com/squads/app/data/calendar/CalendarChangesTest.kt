@@ -235,4 +235,64 @@ class CalendarChangesTest {
     }
 
     private fun SyncPlan.isEmptyExceptInserts() = updates.isEmpty() && deletes.isEmpty()
+
+    // Shapes seen from Graph calendarView/delta on a real mailbox.
+    private val master =
+        JSONObject(
+            """
+            {"id":"m","type":"seriesMaster","subject":"Weekly","location":{"displayName":"Room 2"},
+             "isReminderOn":true,"reminderMinutesBeforeStart":5,
+             "start":{"dateTime":"2026-05-06T11:00:00.0000000","timeZone":"UTC"},
+             "end":{"dateTime":"2026-05-06T12:00:00.0000000","timeZone":"UTC"}}
+            """,
+        )
+
+    private fun occurrence(
+        id: String,
+        masterId: String = "m",
+    ) = JSONObject(
+        """
+        {"id":"$id","seriesMasterId":"$masterId","type":"occurrence",
+         "start":{"dateTime":"2026-12-16T12:00:00.0000000","timeZone":"UTC"},
+         "end":{"dateTime":"2026-12-16T13:00:00.0000000","timeZone":"UTC"}}
+        """,
+    )
+
+    @Test
+    fun `series master is not written and occurrences take its details`() {
+        val parsed = parseCalendarItems(listOf(master, occurrence("o1")))
+        assertEquals(1, parsed.changes.size)
+        val e = (parsed.changes.single() as CalendarChange.Upsert).event
+        assertEquals("o1", e.syncId)
+        assertEquals("Weekly", e.title)
+        assertEquals("Room 2", e.location)
+        assertEquals(5, e.reminderMinutes)
+        assertEquals(millis("2026-12-16T12:00:00Z"), e.startMillis)
+        assertEquals(millis("2026-12-16T13:00:00Z"), e.endMillis)
+        assertTrue(parsed.needsFullSync)
+    }
+
+    @Test
+    fun `occurrence without its master asks for a full sync`() {
+        val parsed = parseCalendarItems(listOf(occurrence("o1", masterId = "gone")))
+        assertTrue(parsed.changes.isEmpty())
+        assertTrue(parsed.needsFullSync)
+    }
+
+    @Test
+    fun `single events and removals need no full sync`() {
+        val single =
+            JSONObject(
+                """
+                {"id":"s","type":"singleInstance","subject":"One-off",
+                 "start":{"dateTime":"2026-12-03T12:00:00.0000000","timeZone":"UTC"},
+                 "end":{"dateTime":"2026-12-03T13:00:00.0000000","timeZone":"UTC"}}
+                """,
+            )
+        val removed = JSONObject("""{"id":"r","@removed":{"reason":"deleted"}}""")
+        val parsed = parseCalendarItems(listOf(single, removed))
+        assertEquals(listOf("s", "r"), parsed.changes.map { it.syncId })
+        assertInstanceOf(CalendarChange.Remove::class.java, parsed.changes[1])
+        assertEquals(false, parsed.needsFullSync)
+    }
 }

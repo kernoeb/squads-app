@@ -101,6 +101,54 @@ fun parseCalendarChange(
     )
 }
 
+/**
+ * Changes from Graph delta items. [needsFullSync] is true when a recurring series changed:
+ * its occurrences then need details from a master the delta may not send again.
+ */
+data class ParsedItems(
+    val changes: List<CalendarChange>,
+    val needsFullSync: Boolean,
+)
+
+/** Maps the items of Graph `calendarView/delta` pages. Occurrences take their details from their series master. */
+fun parseCalendarItems(
+    items: List<JSONObject>,
+    deviceZone: ZoneId = ZoneId.systemDefault(),
+): ParsedItems {
+    // Delta sends the series master with the start of the series, and occurrences with only their times.
+    val masters = items.filter { it.str("type") == "seriesMaster" && !it.has("@removed") }.associateBy { it.str("id") }
+    var orphanOccurrence = false
+    val changes =
+        items.mapNotNull { item ->
+            when {
+                item.has("@removed") -> parseCalendarChange(item, deviceZone)
+                item.str("type") == "seriesMaster" -> null
+                item.str("type") == "occurrence" -> {
+                    val master = masters[item.str("seriesMasterId")]
+                    if (master == null) {
+                        orphanOccurrence = true
+                        null
+                    } else {
+                        parseCalendarChange(occurrenceWithDetails(master, item), deviceZone)
+                    }
+                }
+                else -> parseCalendarChange(item, deviceZone)
+            }
+        }
+    return ParsedItems(changes, needsFullSync = masters.isNotEmpty() || orphanOccurrence)
+}
+
+private fun occurrenceWithDetails(
+    master: JSONObject,
+    occurrence: JSONObject,
+): JSONObject =
+    JSONObject(master.toString()).apply {
+        put("id", occurrence.str("id"))
+        put("type", "occurrence")
+        put("start", occurrence.opt("start"))
+        put("end", occurrence.opt("end"))
+    }
+
 /** Full sync: the calendar must hold exactly [events]. Duplicate rows for one id are removed. */
 fun planFullSync(
     existing: List<ExistingRow>,
