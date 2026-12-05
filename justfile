@@ -27,9 +27,13 @@ rebuild: clean build
 install:
     ./gradlew installDebug
 
+# Install a release-speed build as Squads Dev, to check performance
+install-release-dev:
+    ./gradlew installReleaseDev
+
 # Build + install + launch on device
 run: install
-    adb shell am start -n com.squads.app.dev/.com.squads.app.MainActivity
+    adb shell am start -n com.squads.app.dev/com.squads.app.MainActivity
 
 # ─── Quality ──────────────────────────────────────────────────
 

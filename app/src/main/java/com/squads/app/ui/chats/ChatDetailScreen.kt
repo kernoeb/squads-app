@@ -1,6 +1,9 @@
 package com.squads.app.ui.chats
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -10,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,15 +61,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import com.squads.app.data.ChatMessage
+import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
-import com.squads.app.ui.components.LoadingScreen
+import com.squads.app.ui.components.GlassBackdrop
 import com.squads.app.viewmodel.ChatsViewModel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -106,66 +114,90 @@ fun ChatDetailScreen(
         }
     }
 
+    // Building the first rows during the open transition makes it stutter,
+    // so the messages wait until the page has finished sliding in.
+    val navTransition = LocalNavAnimatedContentScope.current.transition
+    val entered by remember { derivedStateOf { navTransition.currentState == EnterExitState.Visible } }
+
     val currentChat = chat
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    if (currentChat != null) {
-                        val memberPresence =
-                            if (currentChat.isOneOnOne) {
-                                currentChat.memberId?.let { presenceMap[it] }
-                            } else {
-                                null
-                            }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ChatAvatar(
-                                chat = currentChat,
-                                size = 36.dp,
-                                presence = memberPresence,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    currentChat.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
+            // Always on: a chat opens on its newest messages, so older ones almost always sit under the bar.
+            // Thick, so photos that load under the bar do not flash through it.
+            Box {
+                GlassBackdrop(
+                    hazeState,
+                    visible = true,
+                    modifier = Modifier.matchParentSize(),
+                    style = CupertinoMaterials.thick(),
+                )
+                TopAppBar(
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            scrolledContainerColor = Color.Transparent,
+                        ),
+                    title = {
+                        if (currentChat != null) {
+                            val isNotes = currentChat.id == NOTES_CHAT_ID
+                            // Notes is your own chat: your presence there is noise, and two sources disagree on it.
+                            val memberPresence =
+                                if (currentChat.isOneOnOne && !isNotes) {
+                                    currentChat.memberId?.let { presenceMap[it] }
+                                } else {
+                                    null
+                                }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ChatAvatar(
+                                    chat = currentChat,
+                                    size = 36.dp,
+                                    presence = memberPresence,
                                 )
-                                // Teams rarely sends the name: in a 1:1 the person is
-                                // obvious, in a group they are not.
-                                val typingLabel =
-                                    typingSenders[currentChat.id]?.let { sender ->
-                                        when {
-                                            sender.isNotEmpty() -> "$sender is typing…"
-                                            currentChat.isOneOnOne -> "Typing…"
-                                            else -> "Someone is typing…"
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        currentChat.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    // Teams rarely sends the name: in a 1:1 the person is
+                                    // obvious, in a group they are not.
+                                    val typingLabel =
+                                        typingSenders[currentChat.id]?.let { sender ->
+                                            when {
+                                                sender.isNotEmpty() -> "$sender is typing…"
+                                                currentChat.isOneOnOne -> "Typing…"
+                                                else -> "Someone is typing…"
+                                            }
                                         }
-                                    }
-                                val subtitle =
-                                    typingLabel
-                                        ?: if (currentChat.isOneOnOne) {
-                                            memberPresence?.displayName ?: "Chat"
-                                        } else {
-                                            "${currentChat.memberCount} members"
-                                        }
-                                Text(
-                                    subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                    val subtitle =
+                                        typingLabel
+                                            ?: if (isNotes) {
+                                                "Only you"
+                                            } else if (currentChat.isOneOnOne) {
+                                                memberPresence?.displayName ?: "Chat"
+                                            } else {
+                                                "${currentChat.memberCount} members"
+                                            }
+                                    Text(
+                                        subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                )
+            }
         },
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.ime),
     ) { innerPadding ->
@@ -173,94 +205,111 @@ fun ChatDetailScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(bottom = innerPadding.calculateBottomPadding())
                     .imePadding()
                     .hazeSource(state = hazeState),
         ) {
-            if (messagesLoading && messages.isEmpty()) {
-                LoadingScreen(Modifier.weight(1f))
-            } else if (messages.isEmpty()) {
+            val showMessages = entered && messages.isNotEmpty()
+            if (entered && !messagesLoading && messages.isEmpty()) {
                 EmptyScreen(
                     title = "No messages yet",
                     subtitle = "Start the conversation!",
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(top = innerPadding.calculateTopPadding()),
                 )
             } else {
-                val reversedMessages = remember(messages) { messages.reversed() }
-
                 Box(modifier = Modifier.weight(1f)) {
-                    LazyColumn(
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp),
-                        state = listState,
-                        reverseLayout = true,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        item { Spacer(Modifier.height(16.dp)) }
+                    if (showMessages) {
+                        val reversedMessages = remember(messages) { messages.reversed() }
 
-                        reversedMessages.forEachIndexed { index, msg ->
-                            val prevMsg = reversedMessages.getOrNull(index + 1)
-                            val msgDate = msg.timestamp.toLocalDate()
-                            val prevMsgDate = prevMsg?.timestamp?.toLocalDate()
+                        // Fade the messages in: appearing at once, they changed the glass bar's tone in one step.
+                        val listAlpha = remember { Animatable(0f) }
+                        LaunchedEffect(Unit) { listAlpha.animateTo(1f, tween(durationMillis = 250)) }
+                        Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = listAlpha.value }) {
+                            LazyColumn(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                state = listState,
+                                reverseLayout = true,
+                                contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                item { Spacer(Modifier.height(16.dp)) }
 
-                            val sameSender =
-                                if (msg.isFromMe || prevMsg?.isFromMe == true) {
-                                    msg.isFromMe == prevMsg?.isFromMe
-                                } else {
-                                    msg.senderId == prevMsg?.senderId
+                                reversedMessages.forEachIndexed { index, msg ->
+                                    val prevMsg = reversedMessages.getOrNull(index + 1)
+                                    val msgDate = msg.timestamp.toLocalDate()
+                                    val prevMsgDate = prevMsg?.timestamp?.toLocalDate()
+
+                                    val sameSender =
+                                        if (msg.isFromMe || prevMsg?.isFromMe == true) {
+                                            msg.isFromMe == prevMsg?.isFromMe
+                                        } else {
+                                            msg.senderId == prevMsg?.senderId
+                                        }
+                                    val tooFarApart =
+                                        prevMsg != null &&
+                                            Duration.between(msg.timestamp, prevMsg.timestamp).abs().toMinutes() >=
+                                            MESSAGE_GROUP_GAP_MINUTES
+                                    val isFirstInGroup =
+                                        prevMsg == null || !sameSender || prevMsgDate != msgDate || tooFarApart
+
+                                    item(key = msg.id, contentType = "message") {
+                                        SwipeToReply(onReply = { replyingTo = msg }) {
+                                            MessageRow(
+                                                msg = msg,
+                                                senderPhotoUrl = graphProfilePhotoUrl(msg.senderObjectId),
+                                                isFirstInGroup = isFirstInGroup,
+                                                onImageClick = { url -> fullscreenImageUrl = url },
+                                            )
+                                        }
+                                    }
+
+                                    if (prevMsgDate != msgDate) {
+                                        item(key = "date-$msgDate", contentType = "dateSeparator") {
+                                            DateSeparator(msgDate)
+                                        }
+                                    }
                                 }
-                            val tooFarApart =
-                                prevMsg != null &&
-                                    Duration.between(msg.timestamp, prevMsg.timestamp).abs().toMinutes() >= MESSAGE_GROUP_GAP_MINUTES
-                            val isFirstInGroup =
-                                prevMsg == null || !sameSender || prevMsgDate != msgDate || tooFarApart
 
-                            item(key = msg.id, contentType = "message") {
-                                SwipeToReply(onReply = { replyingTo = msg }) {
-                                    MessageRow(
-                                        msg = msg,
-                                        senderPhotoUrl = graphProfilePhotoUrl(msg.senderObjectId),
-                                        isFirstInGroup = isFirstInGroup,
-                                        onImageClick = { url -> fullscreenImageUrl = url },
+                                item { Spacer(Modifier.height(8.dp)) }
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showScrollToBottom,
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(16.dp),
+                                enter = fadeIn() + scaleIn(),
+                                exit = fadeOut() + scaleOut(),
+                            ) {
+                                SmallFloatingActionButton(
+                                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    elevation =
+                                        FloatingActionButtonDefaults.elevation(
+                                            defaultElevation = 3.dp,
+                                        ),
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Scroll to bottom",
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
-
-                            if (prevMsgDate != msgDate) {
-                                item(key = "date-$msgDate", contentType = "dateSeparator") {
-                                    DateSeparator(msgDate)
-                                }
-                            }
                         }
-
-                        item { Spacer(Modifier.height(8.dp)) }
                     }
-
+                    // Rows are costly to build, so they wait for the slide to end. A skeleton is cheap,
+                    // and stands in for them meanwhile, and on a first opening while the server answers.
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = showScrollToBottom,
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(16.dp),
-                        enter = fadeIn() + scaleIn(),
-                        exit = fadeOut() + scaleOut(),
+                        visible = !showMessages,
+                        enter = fadeIn(),
+                        exit = fadeOut(tween(durationMillis = 250)),
                     ) {
-                        SmallFloatingActionButton(
-                            onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            elevation =
-                                FloatingActionButtonDefaults.elevation(
-                                    defaultElevation = 3.dp,
-                                ),
-                        ) {
-                            Icon(
-                                Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Scroll to bottom",
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        ChatSkeleton(Modifier.padding(top = innerPadding.calculateTopPadding()))
                     }
                 }
             }

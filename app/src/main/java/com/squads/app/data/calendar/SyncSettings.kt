@@ -12,7 +12,7 @@ import javax.inject.Singleton
 class SyncSettings
     @Inject
     constructor(
-        @param:ApplicationContext context: Context,
+        @ApplicationContext context: Context,
     ) {
         private val prefs = context.getSharedPreferences("squads_calendar_sync", Context.MODE_PRIVATE)
 

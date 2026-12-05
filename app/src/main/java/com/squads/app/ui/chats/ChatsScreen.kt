@@ -12,13 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,12 +37,16 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.squads.app.data.ChatConversation
+import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.PresenceAvailability
 import com.squads.app.data.toRelativeTime
 import com.squads.app.ui.components.ChatAvatar
+import com.squads.app.ui.components.GlassHeaderScaffold
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.ScreenHeader
+import com.squads.app.ui.components.ScrollToTopOnTabReselect
 import com.squads.app.ui.components.UnreadBadge
+import com.squads.app.ui.navigation.ChatsList
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.ChatsViewModel
 
@@ -66,34 +71,43 @@ fun ChatsScreen(
 
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = BottomNavHeight + systemNavInset),
-    ) {
-        item {
+    val listState = rememberLazyListState()
+    ScrollToTopOnTabReselect(ChatsList, listState)
+
+    GlassHeaderScaffold(
+        scrolled = listState.canScrollBackward,
+        header = {
             ScreenHeader("Chats") {
-                IconButton(onClick = onProfileClick) {
+                // The 48dp touch area pads the icon by 12dp: shift it so the icon lines up with the title margin.
+                IconButton(onClick = onProfileClick, modifier = Modifier.offset(x = 12.dp)) {
                     Icon(
-                        Icons.Default.AccountCircle,
-                        contentDescription = "Profile",
+                        Icons.Outlined.Settings,
+                        contentDescription = "Settings",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        }
-        items(chats, key = { it.id }, contentType = { "chat" }) { chat ->
-            ChatRow(
-                chat = chat,
-                presence = if (chat.isOneOnOne) chat.memberId?.let { presenceMap[it] } else null,
-                onClick = {
-                    viewModel.selectChat(chat)
-                    onChatClick(chat)
-                },
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 76.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-            )
+        },
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = BottomNavHeight + systemNavInset),
+        ) {
+            items(chats, key = { it.id }, contentType = { "chat" }) { chat ->
+                ChatRow(
+                    chat = chat,
+                    presence = if (chat.isOneOnOne && chat.id != NOTES_CHAT_ID) chat.memberId?.let { presenceMap[it] } else null,
+                    onClick = {
+                        viewModel.selectChat(chat)
+                        onChatClick(chat)
+                    },
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 76.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+            }
         }
     }
 }

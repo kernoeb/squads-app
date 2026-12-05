@@ -31,14 +31,20 @@ class SearchViewModel
         private val _results = MutableStateFlow<List<SearchResult>>(emptyList())
         val results: StateFlow<List<SearchResult>> = _results
 
+        // True from the first key press until the results are in, so the page never says "No results" too early.
+        private val _isSearching = MutableStateFlow(false)
+        val isSearching: StateFlow<Boolean> = _isSearching
+
         private var searchJob: Job? = null
         private var lastSearchQuery: String? = null
 
         init {
             viewModelScope.launch {
                 authManager.onSessionStart().collect {
+                    searchJob?.cancel()
                     _query.value = ""
                     _results.value = emptyList()
+                    _isSearching.value = false
                     lastSearchQuery = null
                 }
             }
@@ -47,13 +53,21 @@ class SearchViewModel
         fun search(query: String) {
             _query.value = query
             if (query.isBlank()) {
+                searchJob?.cancel()
                 _results.value = emptyList()
+                _isSearching.value = false
                 lastSearchQuery = null
                 return
             }
-            if (query == lastSearchQuery && _results.value.isNotEmpty()) return
+            if (query == lastSearchQuery && _results.value.isNotEmpty()) {
+                // The results shown are already for this query: drop any search started for a longer one.
+                searchJob?.cancel()
+                _isSearching.value = false
+                return
+            }
 
             searchJob?.cancel()
+            _isSearching.value = true
             searchJob =
                 viewModelScope.launch {
                     delay(300) // debounce
@@ -106,6 +120,7 @@ class SearchViewModel
                         }
 
                     _results.value = chatsDeferred.await() + mailDeferred.await()
+                    _isSearching.value = false
                     lastSearchQuery = query
                 }
         }

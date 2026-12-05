@@ -22,8 +22,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.squads.app.data.graphProfilePhotoUrl
@@ -39,10 +41,12 @@ fun ProfileScreen(
     val userName by authViewModel.userName.collectAsState()
     val myUserId by authViewModel.myUserId.collectAsState()
     val photoUrl = myUserId?.let { graphProfilePhotoUrl(it) }
+    val context = LocalContext.current
+    val versionName = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("Profile") },
+            title = { Text("Settings") },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -86,7 +90,7 @@ fun ProfileScreen(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("Version 0.1.0", style = MaterialTheme.typography.bodyMedium)
+                Text("Version $versionName", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Squads for Android",

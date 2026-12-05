@@ -1,10 +1,10 @@
 appId: com.squads.app.dev
-name: "Profile & Logout"
+name: "Settings & Logout"
 ---
 - runFlow: _shared/login-demo.yaml
 
 - tapOn:
-    text: "Profile"
+    text: "Settings"
 
 - assertVisible: "Demo mode"
 - assertVisible: "Squads for Android"

@@ -9,7 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,7 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import com.squads.app.data.PresenceAvailability
 
 private val avatarColors =
@@ -81,14 +84,19 @@ private fun AvatarContent(
                     .size(size)
                     .clip(shape)
             }
-        SubcomposeAsyncImage(
-            model = photoUrl,
-            contentDescription = name,
-            contentScale = if (isBot) ContentScale.Inside else ContentScale.Crop,
-            modifier = bgModifier,
-            loading = { InitialsAvatar(name, size, shape) },
-            error = { InitialsAvatar(name, size, shape) },
-        )
+        // Initials under a plain AsyncImage, cheaper in long lists than a subcomposition per avatar.
+        // Photos and bot icons can have transparent parts, so the initials go once the image loads.
+        var loaded by remember(photoUrl) { mutableStateOf(false) }
+        Box(bgModifier) {
+            if (!loaded) InitialsAvatar(name, size, shape)
+            AsyncImage(
+                model = photoUrl,
+                contentDescription = name,
+                contentScale = if (isBot) ContentScale.Inside else ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+                onSuccess = { loaded = true },
+            )
+        }
     } else {
         InitialsAvatar(name, size, shape, modifier)
     }
@@ -163,14 +171,15 @@ private fun AvatarHalf(
 ) {
     Box(modifier = Modifier.width(width).size(size)) {
         if (photoUrl != null) {
-            SubcomposeAsyncImage(
+            var loaded by remember(photoUrl) { mutableStateOf(false) }
+            if (!loaded) AvatarHalfFallback(name, size)
+            AsyncImage(
                 model = photoUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(size),
                 alignment = alignment,
-                loading = { AvatarHalfFallback(name, size) },
-                error = { AvatarHalfFallback(name, size) },
+                onSuccess = { loaded = true },
             )
         } else {
             AvatarHalfFallback(name, size)

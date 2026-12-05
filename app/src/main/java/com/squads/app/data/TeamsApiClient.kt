@@ -501,6 +501,7 @@ class TeamsApiClient
             _myUserId.value = null
             regionConfig.clear()
             invalidateCache()
+            HtmlParser.clearCache()
         }
 
         fun activate() {
@@ -684,8 +685,7 @@ class TeamsApiClient
         ): List<ChatMessage> {
             if (isDemoMode) return mockRepository.getMessages(threadId)
             val url = "${regionConfig.chatsvcBase()}/conversations/$threadId/messages?pageSize=$pageSize"
-            val json = JSONObject(authenticatedGet(url, SCOPE_IC3))
-            val messages = json.optJSONArray("messages") ?: return emptyList()
+            val body = authenticatedGet(url, SCOPE_IC3)
             val myUserId =
                 try {
                     getMyUserId()
@@ -693,7 +693,15 @@ class TeamsApiClient
                     Log.w(TAG, "Failed to get user ID during getChatMessages", e)
                     ""
                 }
+            // Parsing a page of messages with Jsoup on the main thread makes the chat stutter.
+            return withContext(Dispatchers.Default) { parseChatMessages(body, myUserId) }
+        }
 
+        private fun parseChatMessages(
+            body: String,
+            myUserId: String,
+        ): List<ChatMessage> {
+            val messages = JSONObject(body).optJSONArray("messages") ?: return emptyList()
             return messages
                 .objects()
                 .filter { it.str("messagetype") in setOf("RichText/Html", "Text") }
@@ -723,6 +731,8 @@ class TeamsApiClient
                         clientMessageId = m.str("clientmessageid"),
                     )
                 }.sortedBy { it.timestamp }
+                // Parse each bubble now, on this background thread, so opening the chat does not.
+                .onEach { HtmlParser.messageBlocks(it.contentHtml, it.content, it.imageUrls) }
         }
 
         private fun stripSenderUrl(url: String): String =

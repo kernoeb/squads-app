@@ -19,10 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
@@ -36,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,7 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -57,11 +62,15 @@ import com.squads.app.data.graphGroupPhotoUrl
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.data.toRelativeTime
 import com.squads.app.ui.components.Avatar
+import com.squads.app.ui.components.GlassHeaderScaffold
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.ReactionChip
 import com.squads.app.ui.components.ScreenHeader
+import com.squads.app.ui.components.ScrollToTopOnTabReselect
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.TeamsViewModel
+import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
+import com.squads.app.ui.navigation.Teams as TeamsRoute
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,43 +94,59 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
         viewModel.goBack()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        when {
-            selectedChannelName != null -> {
-                // Channel messages view
-                TopAppBar(
-                    title = { Text("# $selectedChannelName") },
-                    navigationIcon = {
-                        IconButton(onClick = { viewModel.goBack() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                )
-                ChannelMessagesView(messages = channelMessages)
-            }
-            selectedTeam != null -> {
-                // Channels list
-                TopAppBar(
-                    title = { Text(selectedTeam!!.displayName) },
-                    navigationIcon = {
-                        IconButton(onClick = { viewModel.goBack() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                )
-                ChannelsListView(
-                    team = selectedTeam!!,
-                    onChannelClick = { channel ->
-                        viewModel.selectChannel(selectedTeam!!.id, channel.id, channel.displayName)
-                    },
-                )
-            }
-            else -> {
-                // Teams list
-                TeamsListView(teams = teams, onTeamClick = { viewModel.selectTeam(it) })
+    // The header and list below compose apart from this function, so they must not read selectedTeam again.
+    val team = selectedTeam
+    when {
+        selectedChannelName != null -> {
+            // Opens on the newest messages, so older ones almost always sit under the bar: the glass stays on.
+            GlassHeaderScaffold(
+                header = { BackBar("# $selectedChannelName", onBack = { viewModel.goBack() }) },
+                scrolled = true,
+                style = CupertinoMaterials.thick(),
+            ) { padding ->
+                ChannelMessagesView(messages = channelMessages, topPadding = padding.calculateTopPadding())
             }
         }
+        team != null -> {
+            val channelsState = rememberLazyListState()
+            GlassHeaderScaffold(
+                header = { BackBar(team.displayName, onBack = { viewModel.goBack() }) },
+                scrolled = channelsState.canScrollBackward,
+            ) { padding ->
+                ChannelsListView(
+                    team = team,
+                    listState = channelsState,
+                    topPadding = padding.calculateTopPadding(),
+                    onChannelClick = { channel ->
+                        viewModel.selectChannel(team.id, channel.id, channel.displayName)
+                    },
+                )
+            }
+        }
+        else -> {
+            TeamsListView(teams = teams, onTeamClick = { viewModel.selectTeam(it) })
+        }
     }
+}
+
+/** A back arrow and a title, drawn transparent so the glass header shows through. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BackBar(
+    title: String,
+    onBack: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
+        // The glass header already leaves room for the status bar.
+        windowInsets = WindowInsets(0),
+    )
 }
 
 @Composable
@@ -131,37 +156,45 @@ private fun TeamsListView(
 ) {
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = BottomNavHeight + systemNavInset),
-    ) {
-        item { ScreenHeader("Teams") }
-        items(teams, key = { it.id }, contentType = { "team" }) { team ->
-            Card(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clickable { onTeamClick(team) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+    val listState = rememberLazyListState()
+    ScrollToTopOnTabReselect(TeamsRoute, listState)
+
+    GlassHeaderScaffold(
+        scrolled = listState.canScrollBackward,
+        header = { ScreenHeader("Teams") },
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = BottomNavHeight + systemNavInset),
+        ) {
+            items(teams, key = { it.id }, contentType = { "team" }) { team ->
+                Card(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable { onTeamClick(team) },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                 ) {
-                    Avatar(name = team.displayName, size = 48.dp, isGroup = true, photoUrl = graphGroupPhotoUrl(team.groupId))
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(
-                            team.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "${team.channels.size} channels",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(name = team.displayName, size = 48.dp, isGroup = true, photoUrl = graphGroupPhotoUrl(team.groupId))
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                team.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "${team.channels.size} channels",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -172,9 +205,18 @@ private fun TeamsListView(
 @Composable
 private fun ChannelsListView(
     team: Team,
+    listState: LazyListState,
+    topPadding: Dp,
     onChannelClick: (Channel) -> Unit,
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    // The bottom bar floats over the list: without this padding the last channels hide under it.
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = topPadding, bottom = BottomNavHeight + systemNavInset),
+    ) {
         items(team.channels, key = { it.id }, contentType = { "channel" }) { channel ->
             Row(
                 modifier =
@@ -202,14 +244,17 @@ private fun ChannelsListView(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChannelMessagesView(messages: List<ChannelMessage>) {
+private fun ChannelMessagesView(
+    messages: List<ChannelMessage>,
+    topPadding: Dp,
+) {
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         reverseLayout = true,
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = BottomNavHeight + systemNavInset + 16.dp),
+        contentPadding = PaddingValues(top = topPadding + 8.dp, bottom = BottomNavHeight + systemNavInset + 16.dp),
     ) {
         items(messages, key = { it.id }, contentType = { "channelMessage" }) { msg ->
             var repliesExpanded by remember { mutableStateOf(false) }

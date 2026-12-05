@@ -122,11 +122,33 @@ object HtmlParser {
         contentHtml: String,
         plainText: String,
         imageUrls: List<String>,
-    ): List<ContentBlock> =
-        parseContentBlocks(
-            if (contentHtml.isEmpty()) plainText.escapeForTeamsHtml() else messageHtml(contentHtml, ""),
-            imageUrls,
-        )
+    ): List<ContentBlock> {
+        val key = BlocksKey(contentHtml, plainText, imageUrls)
+        synchronized(blocksCache) { blocksCache[key] }?.let { return it }
+        val blocks =
+            parseContentBlocks(
+                if (contentHtml.isEmpty()) plainText.escapeForTeamsHtml() else messageHtml(contentHtml, ""),
+                imageUrls,
+            )
+        synchronized(blocksCache) { blocksCache[key] = blocks }
+        return blocks
+    }
+
+    private data class BlocksKey(
+        val html: String,
+        val text: String,
+        val imageUrls: List<String>,
+    )
+
+    // The API fills this cache off the main thread, so a chat's rows do not parse HTML when they first appear.
+    private val blocksCache =
+        object : LinkedHashMap<BlocksKey, List<ContentBlock>>(BLOCKS_CACHE_SIZE, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BlocksKey, List<ContentBlock>>) = size > BLOCKS_CACHE_SIZE
+        }
+
+    private const val BLOCKS_CACHE_SIZE = 1000
+
+    fun clearCache() = synchronized(blocksCache) { blocksCache.clear() }
 
     fun parseContentBlocks(
         html: String,

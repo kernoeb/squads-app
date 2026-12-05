@@ -14,8 +14,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.squads.app.auth.DeviceCodeState
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LoginScreen(
     deviceCodeState: DeviceCodeState,
@@ -157,7 +159,7 @@ fun LoginScreen(
 
                 Spacer(Modifier.height(24.dp))
 
-                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                LoadingIndicator(modifier = Modifier.size(32.dp))
 
                 Spacer(Modifier.height(8.dp))
 
@@ -176,7 +178,7 @@ fun LoginScreen(
             }
 
             is DeviceCodeState.Success -> {
-                CircularProgressIndicator(modifier = Modifier.size(48.dp))
+                LoadingIndicator(modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Signed in!",
