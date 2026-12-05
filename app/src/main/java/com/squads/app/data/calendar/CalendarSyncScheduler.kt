@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -58,12 +59,15 @@ class CalendarSyncScheduler
 
         /** Stops the sync and deletes the calendar and its events from the device. */
         suspend fun disable() {
-            settings.clear()
+            settings.setEnabled(false)
             workManager.cancelUniqueWork(PERIODIC_WORK)
             workManager.cancelUniqueWork(ONE_TIME_WORK)
-            if (!deviceCalendar.hasPermission()) return
-            withContext(Dispatchers.IO) {
+            // The worker that calls this is cancelled just above, and must still delete the calendar.
+            withContext(NonCancellable + Dispatchers.IO) {
                 deviceCalendar.lock.withLock {
+                    // Under the lock, so a sync that is still writing cannot save its state after this.
+                    settings.clear()
+                    if (!deviceCalendar.hasPermission()) return@withLock
                     try {
                         deviceCalendar.deleteCalendar()
                     } catch (e: Exception) {

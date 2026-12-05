@@ -1,9 +1,11 @@
 package com.squads.app.data.calendar
 
+import com.squads.app.data.str
 import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -49,8 +51,11 @@ data class SyncPlan(
 }
 
 /** Maps one item of a Graph `calendarView/delta` page, or null if it has no id. */
-fun parseCalendarChange(json: JSONObject): CalendarChange? {
-    val id = json.optString("id")
+fun parseCalendarChange(
+    json: JSONObject,
+    deviceZone: ZoneId = ZoneId.systemDefault(),
+): CalendarChange? {
+    val id = json.str("id")
     if (id.isEmpty()) return null
     if (json.has("@removed") || json.optBoolean("isCancelled", false)) return CalendarChange.Remove(id)
 
@@ -61,27 +66,27 @@ fun parseCalendarChange(json: JSONObject): CalendarChange? {
     val startMillis: Long
     val endMillis: Long
     if (isAllDay) {
-        startMillis = nearestUtcMidnight(start).toEpochMilli()
-        val roundedEnd = nearestUtcMidnight(end).toEpochMilli()
+        startMillis = allDayUtcMidnight(start, deviceZone).toEpochMilli()
+        val roundedEnd = allDayUtcMidnight(end, deviceZone).toEpochMilli()
         endMillis = if (roundedEnd > startMillis) roundedEnd else startMillis + Duration.ofDays(1).toMillis()
     } else {
         startMillis = start.toEpochMilli()
         endMillis = maxOf(end.toEpochMilli(), startMillis)
     }
 
-    val joinUrl = json.optJSONObject("onlineMeeting")?.optString("joinUrl").orEmpty()
-    val preview = json.optString("bodyPreview").trim()
+    val joinUrl = json.optJSONObject("onlineMeeting")?.str("joinUrl").orEmpty()
+    val preview = json.str("bodyPreview").trim()
     val description = listOf(joinUrl, preview).filter { it.isNotEmpty() }.joinToString("\n\n")
 
     return CalendarChange.Upsert(
         DeviceEvent(
             syncId = id,
-            title = json.optString("subject").ifBlank { "(No subject)" },
+            title = json.str("subject").ifBlank { "(No subject)" },
             description = description.ifEmpty { null },
             location =
                 json
                     .optJSONObject("location")
-                    ?.optString("displayName")
+                    ?.str("displayName")
                     ?.ifBlank { null },
             startMillis = startMillis,
             endMillis = endMillis,
@@ -145,14 +150,21 @@ fun planDelta(
 
 // We ask Graph for UTC, so `dateTime` has no offset. Any other zone it names is still honoured.
 private fun parseGraphTime(json: JSONObject?): Instant? {
-    val raw = json?.optString("dateTime").orEmpty()
+    val raw = json?.str("dateTime").orEmpty()
     if (raw.isEmpty()) return null
     val zone =
-        runCatching { ZoneId.of(json?.optString("timeZone").orEmpty().ifEmpty { "UTC" }) }
+        runCatching { ZoneId.of(json?.str("timeZone").orEmpty().ifEmpty { "UTC" }) }
             .getOrDefault(ZoneOffset.UTC)
     return runCatching { LocalDateTime.parse(raw.removeSuffix("Z")).atZone(zone).toInstant() }.getOrNull()
 }
 
-// Android wants all-day events at UTC midnight. Graph can send local midnight converted to UTC
-// (23:00 the day before in Paris), so we round to the closest midnight.
-private fun nearestUtcMidnight(instant: Instant): Instant = instant.plus(Duration.ofHours(12)).truncatedTo(ChronoUnit.DAYS)
+// Android wants all-day events at UTC midnight. Graph sends local midnight converted to UTC
+// (23:00 the day before in Paris). Rounding alone fails past UTC+12, so the device zone comes first.
+private fun allDayUtcMidnight(
+    instant: Instant,
+    deviceZone: ZoneId,
+): Instant {
+    val local = instant.atZone(deviceZone)
+    if (local.toLocalTime() == LocalTime.MIDNIGHT) return local.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant()
+    return instant.plus(Duration.ofHours(12)).truncatedTo(ChronoUnit.DAYS)
+}

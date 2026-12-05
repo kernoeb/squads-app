@@ -91,6 +91,41 @@ class CalendarChangesTest {
     }
 
     @Test
+    fun `all-day event past UTC+12 uses the device zone`() {
+        val e =
+            parseCalendarChange(
+                JSONObject(
+                    """
+                    {"id":"a","isAllDay":true,
+                     "start":{"dateTime":"2026-12-04T11:00:00.0000000","timeZone":"UTC"},
+                     "end":{"dateTime":"2026-12-05T11:00:00.0000000","timeZone":"UTC"}}
+                    """,
+                ),
+                deviceZone = java.time.ZoneId.of("Pacific/Auckland"),
+            )
+        val event = (e as CalendarChange.Upsert).event
+        assertEquals(millis("2026-12-05T00:00:00Z"), event.startMillis)
+        assertEquals(millis("2026-12-06T00:00:00Z"), event.endMillis)
+    }
+
+    @Test
+    fun `JSON null fields do not become the text null`() {
+        val e =
+            upsert(
+                """
+                {"id":"a","subject":null,"bodyPreview":null,"location":{"displayName":null},
+                 "onlineMeeting":{"joinUrl":null},
+                 "start":{"dateTime":"2026-12-05T09:00:00","timeZone":null},
+                 "end":{"dateTime":"2026-12-05T10:00:00","timeZone":"UTC"}}
+                """,
+            )
+        assertEquals("(No subject)", e.title)
+        assertNull(e.description)
+        assertNull(e.location)
+        assertEquals(millis("2026-12-05T09:00:00Z"), e.startMillis)
+    }
+
+    @Test
     fun `all-day event with no length lasts one day`() {
         val e =
             upsert(

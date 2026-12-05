@@ -2,7 +2,7 @@
 
 Issue: #18
 
-This is a plan only. No code yet.
+The code follows this plan. Where it differs, this page describes the code.
 
 ## Summary
 
@@ -53,8 +53,8 @@ All-day events need care. `parseTimestamp` converts times to local time, which i
 
 All `CalendarContract` code in one class:
 - `ensureCalendar()` finds or creates the calendar with `ACCOUNT_TYPE_LOCAL` and `CAL_ACCESS_READ`
-- `apply(changes)` inserts, updates or deletes rows by `_SYNC_ID` (the Graph event id) in one `applyBatch`, through the sync adapter URI (`CALLER_IS_SYNCADAPTER`)
-- `replaceAll(events)` is used for a full sync: it also deletes rows Graph no longer returns
+- `apply(calendarId, plan)` inserts, updates or deletes rows by `_SYNC_ID` (the Graph event id) through the sync adapter URI (`CALLER_IS_SYNCADAPTER`), in batches of about 200 operations
+- the plan comes from `planDelta` for a delta sync, or from `planFullSync` for a full sync, which also deletes rows Graph no longer returns
 - `deleteCalendar()`
 
 Graph already splits recurring meetings into single occurrences, so each one is a plain event and we need no recurrence rules. Cancelled events are deleted. The join URL goes in the description, so calendar apps show it.

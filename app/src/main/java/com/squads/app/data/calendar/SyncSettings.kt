@@ -54,8 +54,6 @@ class SyncSettings
             _lastError.value = message
         }
 
-        fun clearDeltaLink() = prefs.edit { remove(KEY_DELTA_LINK) }
-
         fun clear() {
             prefs.edit { clear() }
             _enabled.value = false
