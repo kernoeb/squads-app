@@ -27,6 +27,7 @@ The job runs every 15 minutes, the shortest period WorkManager allows. To keep t
 
 Limits:
 - when the phone is idle with the screen off, Android Doze delays background jobs until its maintenance windows, which can be an hour apart or more
+- even outside Doze, Android can hold a ready job for up to 31 minutes to run it with others: on Android 16, we saw a job wait after all its constraints were met
 - instant updates would need Graph webhooks, and webhooks need a server, which Squads does not have
 
 ## Changes in the code
@@ -57,7 +58,11 @@ All `CalendarContract` code in one class:
 - the plan comes from `planDelta` for a delta sync, or from `planFullSync` for a full sync, which also deletes rows Graph no longer returns
 - `deleteCalendar()`
 
-Graph already splits recurring meetings into single occurrences, so each one is a plain event and we need no recurrence rules. Cancelled events are deleted. The join URL goes in the description, so calendar apps show it.
+Graph already splits recurring meetings into single occurrences, so each one is a plain event and we need no recurrence rules. The delta response also has 2 traps, seen on a real mailbox:
+- it sends each series master, dated at the start of the series, so we never write it as an event
+- it sends a plain occurrence with only its id and times, so the occurrence takes its title, place and reminder from its master
+
+When a series changes, the sync runs a full sync, because a later delta may not send the master again. Cancelled events are deleted. The join URL goes in the description, so calendar apps show it.
 
 Each event also gets the Outlook reminder (`isReminderOn` and `reminderMinutesBeforeStart`) as a row in `Reminders`, so the calendar app alerts you at the same time as Outlook.
 
