@@ -436,6 +436,7 @@ class MockRepository
                         <h1 style="margin: 0; font-size: 24px;">🚀 New Analytics Dashboard</h1>
                         <p style="margin: 8px 0 0; opacity: 0.9;">Introducing real-time insights for your team</p>
                     </div>
+                    <img src="https://picsum.photos/seed/squads-dashboard/600/240" alt="Dashboard preview" width="600" height="240" style="display: block; width: 100%;">
                     <div style="padding: 24px; background: #ffffff; border: 1px solid #e0e0e0;">
                         <p>Hi team,</p>
                         <p>We're excited to announce our new analytics dashboard with the following features:</p>
