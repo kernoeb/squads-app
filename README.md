@@ -15,11 +15,11 @@ Squads lets you access your chats, emails, calendar, and teams through a clean, 
 
 ## Features
 
-- **Chats** — real-time conversations via Trouter push notifications, inline images, reactions, swipe-to-reply with blockquotes, and profile photos
+- **Chats** — real-time conversations via Trouter push notifications, inline images, reactions, swipe-to-reply with blockquotes, profile photos, cards posted by apps, and the full history as you scroll up
 - **Mail** — folder navigation, importance badges, attachment indicators, read/unread state, and rich HTML detail view with dark mode
 - **Calendar** — today/week toggle with color-coded response status, event details, attendees, and online meeting links
-- **Teams** — browse teams, channels, and threaded messages with subjects, expandable replies, and reactions
-- **Search** — unified search across chats, mail, and calendar events
+- **Teams** — browse teams, channels, and threaded messages with subjects, expandable replies, reactions, and search inside a channel
+- **Search** — find chats, message text across all chats, and mail in the whole mailbox; tap a result to open it, or search inside a single chat
 - **Demo mode** — explore the app with realistic sample data, no account needed
 
 ## Requirements

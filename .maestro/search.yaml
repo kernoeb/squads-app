@@ -4,9 +4,9 @@ name: "Search"
 - runFlow: _shared/login-demo.yaml
 
 - tapOn: "Search"
-- assertVisible: "Search chats, mail, calendar..."
+- assertVisible: "Search chats, messages and mail"
 
-- tapOn: "Search chats, mail, calendar..."
+- tapOn: "Search chats, messages and mail"
 - inputText: "review"
 
 - assertVisible: "Alice Martin"
