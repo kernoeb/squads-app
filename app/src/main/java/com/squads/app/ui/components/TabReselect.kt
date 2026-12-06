@@ -27,12 +27,9 @@ fun ScrollToTopOnTabReselect(
 }
 
 /**
- * Scrolls back to the first item in one smooth move. From far away, it jumps close first:
- * animating over a long distance makes Compose snap halfway, which looks like two scrolls.
+ * Scrolls back to the first item. Compose can only animate smoothly to an item already laid out:
+ * from further away it snaps partway, which shows as two jumps, so it jumps straight there instead.
  */
 suspend fun LazyListState.animateScrollToStart() {
-    if (firstVisibleItemIndex > JUMP_INDEX) scrollToItem(JUMP_INDEX)
-    animateScrollToItem(0)
+    if (layoutInfo.visibleItemsInfo.any { it.index == 0 }) animateScrollToItem(0) else scrollToItem(0)
 }
-
-private const val JUMP_INDEX = 10
