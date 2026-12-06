@@ -18,11 +18,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.random.Random
@@ -49,6 +54,9 @@ class ChatsViewModel
             private const val TYPING_TIMEOUT_MS = 8_000L
 
             private const val OPEN_CHAT_TIMEOUT_MS = 15_000L
+
+            // A list that stays at the top would otherwise retry a failing page in a loop.
+            private const val OLDER_RETRY_DELAY_MS = 10_000L
         }
 
         val chats: StateFlow<List<ChatConversation>> = _chats
@@ -83,10 +91,27 @@ class ChatsViewModel
 
         private val olderSearches = LatestLoad(viewModelScope, _searchingOlder)
 
-        // True once the search has shown messages from pages older than the newest one.
+        // True while scrolling up loads the page before the oldest shown message.
+        private val scrollingOlder = MutableStateFlow(false)
+        private val olderScrolls = LatestLoad(viewModelScope, scrollingOlder)
+
+        /** True while a page of older messages loads, for the search or for scrolling. */
+        val loadingOlder: StateFlow<Boolean> =
+            combine(_searchingOlder, scrollingOlder) { searching, scrolling -> searching || scrolling }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+        // False once the server has said the open chat has no older page.
+        private val _hasOlder = MutableStateFlow(true)
+        val hasOlder: StateFlow<Boolean> = _hasOlder
+
+        // Search and scrolling share one page link: one page at a time, so none is loaded twice.
+        // Each chat gets its own lock: a cancelled load keeps it until its request returns.
+        private var olderPageLock = Mutex()
+
+        // True once paging starts from the server's newest page. A refresh then keeps the shown messages,
+        // or one that lands while an older page loads would leave a gap under it.
         private var olderLoaded = false
         private var olderPageUrl: String? = null
-        private var noOlderPages = false
 
         @Volatile
         private var myDisplayName: String? = null
@@ -154,7 +179,6 @@ class ChatsViewModel
 
         private fun cancelAllJobs() {
             chatRefreshes.cancel()
-            olderSearches.cancel()
             resetOlderMessages()
             openChatJob?.cancel()
             chatPollingJob?.cancel()
@@ -301,7 +325,6 @@ class ChatsViewModel
             }
             // Do not leave the previous chat on screen, or a message typed now would go to it.
             openChatJob?.cancel()
-            olderSearches.cancel()
             resetOlderMessages()
             stopMessagePolling()
             _selectedChat.value = null
@@ -324,7 +347,6 @@ class ChatsViewModel
 
         fun selectChat(chat: ChatConversation) {
             openChatJob?.cancel()
-            olderSearches.cancel()
             resetOlderMessages()
             _selectedChat.value = chat
             _messages.value = emptyList()
@@ -344,12 +366,14 @@ class ChatsViewModel
                         }
                     if (_selectedChat.value?.id != chat.id) return@launch
                     if (cached.isNotEmpty() && _messages.value.isEmpty()) _messages.value = cached
-                    val msgs = chatRepository.refreshMessages(chat.id)
+                    val page = chatRepository.refreshMessagesPage(chat.id)
                     // The user may have opened another chat while this one was loading.
                     if (_selectedChat.value?.id != chat.id) return@launch
-                    _messages.value = mergeWithOptimistic(msgs)
+                    _messages.value = mergeWithOptimistic(page.messages)
+                    // A search may have started paging already.
+                    if (!olderLoaded) startPaging(page.olderPageUrl)
                     if (chat.isUnread) {
-                        chatRepository.markChatAsRead(chat.id, msgs.lastOrNull()?.id)
+                        chatRepository.markChatAsRead(chat.id, page.messages.lastOrNull()?.id)
                     }
                 } catch (e: Exception) {
                     if (_selectedChat.value?.id == chat.id) _error.value = "Failed to load messages: ${e.message}"
@@ -365,10 +389,42 @@ class ChatsViewModel
             return if (olderLoaded) withOlder(_messages.value, merged) else merged
         }
 
+        // Also cancels loads for the previous chat.
         private fun resetOlderMessages() {
+            olderSearches.cancel()
+            olderScrolls.cancel()
+            olderPageLock = Mutex()
             olderLoaded = false
             olderPageUrl = null
-            noOlderPages = false
+            _hasOlder.value = true
+        }
+
+        // [link] leads to the page before the newest one.
+        private fun startPaging(link: String?) {
+            olderLoaded = true
+            olderPageUrl = link
+            if (link == null) _hasOlder.value = false
+        }
+
+        /** Loads the page before the oldest shown message, unless a page is loading or there is none. */
+        fun loadOlderMessages() {
+            val chatId = _selectedChat.value?.id ?: return
+            // While the first page loads, its link is not known yet and would be fetched twice.
+            if (!_hasOlder.value || _searchingOlder.value || scrollingOlder.value || _messagesLoading.value) return
+            olderScrolls.launch {
+                try {
+                    // A page of hidden events adds no row, so the list would not move to ask for the next one.
+                    do {
+                        val shown = _messages.value.size
+                    } while (loadOlderPage(chatId) && _messages.value.size == shown)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Loading older messages failed", e)
+                    // Still loading while it waits: when it ends, a list still at the top asks again.
+                    delay(OLDER_RETRY_DELAY_MS)
+                }
+            }
         }
 
         /**
@@ -386,8 +442,9 @@ class ChatsViewModel
             }
             olderSearches.launch {
                 try {
-                    while (findMatches(_messages.value, query).size < wantedMatches && loadOlderPage(chatId)) {
-                        // Each turn adds one page.
+                    val wanted = { findMatches(_messages.value, query).size < wantedMatches && canLoadOlder() }
+                    while (loadOlderPage(chatId, wanted)) {
+                        // Each turn loads one page.
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -398,30 +455,32 @@ class ChatsViewModel
         }
 
         /** True when the open chat may have older messages that the search has not loaded yet. */
-        fun canLoadOlder(): Boolean = !noOlderPages && _messages.value.size < CHAT_SEARCH_MESSAGE_CAP
+        fun canLoadOlder(): Boolean = _hasOlder.value && _messages.value.size < CHAT_SEARCH_MESSAGE_CAP
 
-        // Returns false when nothing more can be loaded.
-        private suspend fun loadOlderPage(chatId: String): Boolean {
-            if (!canLoadOlder()) return false
-            val link =
-                olderPageUrl
-                    // The first page we show may come from the cache, so ask for the newest page again to get its link.
-                    ?: api.getChatMessagesPage(chatId).olderPageUrl
-            if (_selectedChat.value?.id != chatId) return false
-            if (link == null) {
-                noOlderPages = true
-                return false
+        // Loads one page if [wanted] still holds once the lock is taken. Returns false when nothing more can be loaded.
+        private suspend fun loadOlderPage(
+            chatId: String,
+            wanted: () -> Boolean = { true },
+        ): Boolean =
+            olderPageLock.withLock {
+                // Another load may have reached the end, or the chat changed, while this one waited.
+                if (_selectedChat.value?.id != chatId || !_hasOlder.value || !wanted()) return@withLock false
+                if (!olderLoaded) {
+                    // The shown messages may come from an old cache: show the newest page again, so the older one joins it.
+                    val newest = chatRepository.refreshMessagesPage(chatId)
+                    if (_selectedChat.value?.id != chatId) return@withLock false
+                    _messages.value = mergeWithOptimistic(newest.messages)
+                    startPaging(newest.olderPageUrl)
+                }
+                val link = olderPageUrl ?: return@withLock false
+                val page = api.getOlderChatMessages(chatId, link)
+                if (_selectedChat.value?.id != chatId) return@withLock false
+                olderPageUrl = page.olderPageUrl
+                // The same link again would load the same page forever.
+                if (page.olderPageUrl == null || page.olderPageUrl == link) _hasOlder.value = false
+                _messages.value = withOlderPage(_messages.value, page.messages)
+                _hasOlder.value
             }
-            val page = api.getOlderChatMessages(chatId, link)
-            if (_selectedChat.value?.id != chatId) return false
-            olderPageUrl = page.olderPageUrl
-            if (page.olderPageUrl == null || page.messages.isEmpty()) noOlderPages = true
-            val shownIds = _messages.value.mapTo(HashSet()) { it.id }
-            val added = page.messages.filterNot { it.id in shownIds }
-            if (added.isNotEmpty()) olderLoaded = true
-            _messages.value = added + _messages.value
-            return added.isNotEmpty() && !noOlderPages
-        }
 
         private fun startMessagePolling(chatId: String) {
             messagePollingJob?.cancel()
@@ -490,6 +549,7 @@ class ChatsViewModel
                 viewModelScope.launch {
                     try {
                         val fresh = chatRepository.refreshMessages(chatId)
+                        if (chatId != _selectedChat.value?.id) return@launch
                         _messages.value = mergeWithOptimistic(fresh)
                     } catch (e: Exception) {
                         Log.w(TAG, "Resume message refresh failed", e)

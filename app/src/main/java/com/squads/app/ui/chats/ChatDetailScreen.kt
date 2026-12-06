@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,12 +79,15 @@ import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassBackdrop
+import com.squads.app.ui.components.animateScrollToStart
 import com.squads.app.viewmodel.ChatsViewModel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import java.time.Duration
 
@@ -100,6 +104,8 @@ fun ChatDetailScreen(
     val messagesLoading by viewModel.messagesLoading.collectAsState()
     val presenceMap by viewModel.presenceMap.collectAsState()
     val typingSenders by viewModel.typingSenders.collectAsState()
+    val loadingOlder by viewModel.loadingOlder.collectAsState()
+    val hasOlder by viewModel.hasOlder.collectAsState()
     var inputText by remember { mutableStateOf("") }
     var fullscreenImageUrl by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -117,11 +123,24 @@ fun ChatDetailScreen(
     val itemIndexes = remember(reversedMessages) { messageItemIndexes(reversedMessages) }
     val search = rememberChatSearch(viewModel, messages)
 
-    LaunchedEffect(messages.size) {
-        // While searching, the list stays on the match: older pages arrive at the top.
+    // Keyed on the newest message: older pages arrive at the top and must not move the list.
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        // While searching, the list stays on the match.
         if (!search.isOpen && messages.isNotEmpty() && listState.firstVisibleItemIndex <= 3) {
             listState.animateScrollToItem(0)
         }
+    }
+
+    // Keyed on the row count, not on loadingOlder: that state can end before the new rows are laid out, and
+    // would load a page too many. Each load adds or removes rows, so a list still near its top asks again.
+    LaunchedEffect(listState, viewModel) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val near = isNearOldest(layout.visibleItemsInfo.lastOrNull()?.index, layout.totalItemsCount)
+            layout.totalItemsCount.takeIf { near && hasOlder && !messagesLoading }
+        }.distinctUntilChanged()
+            .filterNotNull()
+            .collect { viewModel.loadOlderMessages() }
     }
 
     // Building the first rows during the open transition makes it stutter,
@@ -321,6 +340,14 @@ fun ChatDetailScreen(
                                 }
 
                                 item { Spacer(Modifier.height(8.dp)) }
+
+                                // Last in a reversed list, so it sits above the oldest message. Rows added
+                                // here do not move the ones on screen: the list keeps its place from the bottom.
+                                if (loadingOlder || !hasOlder) {
+                                    item(key = "older-header", contentType = "olderHeader") {
+                                        OlderMessagesHeader(loading = loadingOlder)
+                                    }
+                                }
                             }
 
                             androidx.compose.animation.AnimatedVisibility(
@@ -333,7 +360,7 @@ fun ChatDetailScreen(
                                 exit = fadeOut() + scaleOut(),
                             ) {
                                 SmallFloatingActionButton(
-                                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                                    onClick = { scope.launch { listState.animateScrollToStart() } },
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     elevation =
                                         FloatingActionButtonDefaults.elevation(

@@ -21,11 +21,18 @@ fun ScrollToTopOnTabReselect(
     val reselects = LocalTabReselects.current
     LaunchedEffect(reselects, route, listState) {
         reselects.filter { it == route }.collect {
-            // From far down, jump close to the top first so the animation stays short.
-            if (listState.firstVisibleItemIndex > JUMP_INDEX) listState.scrollToItem(JUMP_INDEX)
-            listState.animateScrollToItem(0)
+            listState.animateScrollToStart()
         }
     }
+}
+
+/**
+ * Scrolls back to the first item in one smooth move. From far away, it jumps close first:
+ * animating over a long distance makes Compose snap halfway, which looks like two scrolls.
+ */
+suspend fun LazyListState.animateScrollToStart() {
+    if (firstVisibleItemIndex > JUMP_INDEX) scrollToItem(JUMP_INDEX)
+    animateScrollToItem(0)
 }
 
 private const val JUMP_INDEX = 10
