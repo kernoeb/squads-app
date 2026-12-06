@@ -66,6 +66,8 @@ class ChatsViewModel
         private val _isLoading = MutableStateFlow(false)
         val isLoading: StateFlow<Boolean> = _isLoading
 
+        private val chatRefreshes = LatestLoad(viewModelScope, _isLoading)
+
         private val _messagesLoading = MutableStateFlow(false)
         val messagesLoading: StateFlow<Boolean> = _messagesLoading
 
@@ -136,6 +138,7 @@ class ChatsViewModel
         }
 
         private fun cancelAllJobs() {
+            chatRefreshes.cancel()
             chatPollingJob?.cancel()
             messagePollingJob?.cancel()
             chatRefreshJob?.cancel()
@@ -160,15 +163,14 @@ class ChatsViewModel
         }
 
         private fun refreshChats() {
-            viewModelScope.launch {
-                _isLoading.value = true
+            chatRefreshes.launch {
                 _error.value = null
                 try {
                     chatRepository.refreshChats()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _error.value = e.message
-                } finally {
-                    _isLoading.value = false
                 }
             }
         }

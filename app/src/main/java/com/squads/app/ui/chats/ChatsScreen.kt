@@ -42,10 +42,12 @@ import com.squads.app.data.PresenceAvailability
 import com.squads.app.data.toRelativeTime
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.GlassHeaderScaffold
-import com.squads.app.ui.components.LoadingScreen
+import com.squads.app.ui.components.KeepAtTopOnPrepend
+import com.squads.app.ui.components.ListSkeleton
 import com.squads.app.ui.components.ScreenHeader
 import com.squads.app.ui.components.ScrollToTopOnTabReselect
 import com.squads.app.ui.components.UnreadBadge
+import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.navigation.ChatsList
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.ChatsViewModel
@@ -64,15 +66,12 @@ fun ChatsScreen(
         viewModel.onAppResumed()
     }
 
-    if (isLoading && chats.isEmpty()) {
-        LoadingScreen()
-        return
-    }
-
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val listState = rememberLazyListState()
     ScrollToTopOnTabReselect(ChatsList, listState)
+    KeepAtTopOnPrepend(listState, chats.firstOrNull()?.id)
+    val showSkeleton = rememberShowSkeleton(isEmpty = chats.isEmpty(), isLoading = isLoading)
 
     GlassHeaderScaffold(
         scrolled = listState.canScrollBackward,
@@ -89,6 +88,10 @@ fun ChatsScreen(
             }
         },
     ) { padding ->
+        if (showSkeleton) {
+            ListSkeleton(PaddingValues(top = padding.calculateTopPadding()), lines = 2)
+            return@GlassHeaderScaffold
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),

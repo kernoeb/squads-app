@@ -6,6 +6,7 @@ import com.squads.app.auth.AuthManager
 import com.squads.app.data.CalendarApi
 import com.squads.app.data.CalendarEvent
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -42,6 +43,7 @@ class CalendarViewModel
         val error: StateFlow<String?> = _error
 
         private var lastLoadTime = 0L
+        private val loads = LatestLoad(viewModelScope, _isLoading)
         private var lastLoadedForWeek: Boolean? = null
         private var lastLoadedWeekOffset: Int? = null
 
@@ -78,8 +80,8 @@ class CalendarViewModel
                 return
             }
 
-            viewModelScope.launch {
-                _isLoading.value = true
+            // A newer load replaces the older one, so a slow Today load cannot overwrite the week.
+            loads.launch {
                 _error.value = null
                 try {
                     val startDate =
@@ -93,10 +95,10 @@ class CalendarViewModel
                     lastLoadTime = System.currentTimeMillis()
                     lastLoadedForWeek = showWeekNow
                     lastLoadedWeekOffset = offset
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _error.value = e.message
-                } finally {
-                    _isLoading.value = false
                 }
             }
         }

@@ -61,12 +61,15 @@ import com.squads.app.data.Team
 import com.squads.app.data.graphGroupPhotoUrl
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.data.toRelativeTime
+import com.squads.app.ui.chats.ChatSkeleton
 import com.squads.app.ui.components.Avatar
+import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassHeaderScaffold
-import com.squads.app.ui.components.LoadingScreen
+import com.squads.app.ui.components.ListSkeleton
 import com.squads.app.ui.components.ReactionChip
 import com.squads.app.ui.components.ScreenHeader
 import com.squads.app.ui.components.ScrollToTopOnTabReselect
+import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.TeamsViewModel
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
@@ -80,14 +83,11 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
     val channelMessages by viewModel.channelMessages.collectAsState()
     val selectedChannelName by viewModel.selectedChannelName.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val channelLoading by viewModel.channelLoading.collectAsState()
+    val channelFailed by viewModel.channelFailed.collectAsState()
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.onAppResumed()
-    }
-
-    if (isLoading && teams.isEmpty() && selectedTeam == null) {
-        LoadingScreen()
-        return
     }
 
     BackHandler(enabled = selectedTeam != null) {
@@ -104,7 +104,29 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
                 scrolled = true,
                 style = CupertinoMaterials.thick(),
             ) { padding ->
-                ChannelMessagesView(messages = channelMessages, topPadding = padding.calculateTopPadding())
+                val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val placeholderPadding =
+                    Modifier.padding(top = padding.calculateTopPadding(), bottom = BottomNavHeight + systemNavInset)
+                when {
+                    channelMessages.isNotEmpty() ->
+                        ChannelMessagesView(
+                            messages = channelMessages,
+                            topPadding = padding.calculateTopPadding(),
+                        )
+                    channelFailed ->
+                        EmptyScreen(
+                            title = "Couldn't load messages",
+                            subtitle = "Check your connection, then open the channel again.",
+                            modifier = placeholderPadding,
+                        )
+                    channelLoading -> ChatSkeleton(placeholderPadding)
+                    else ->
+                        EmptyScreen(
+                            title = "No messages yet",
+                            subtitle = "Messages posted in this channel will show here.",
+                            modifier = placeholderPadding,
+                        )
+                }
             }
         }
         team != null -> {
@@ -124,7 +146,7 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
             }
         }
         else -> {
-            TeamsListView(teams = teams, onTeamClick = { viewModel.selectTeam(it) })
+            TeamsListView(teams = teams, isLoading = isLoading, onTeamClick = { viewModel.selectTeam(it) })
         }
     }
 }
@@ -152,17 +174,23 @@ private fun BackBar(
 @Composable
 private fun TeamsListView(
     teams: List<Team>,
+    isLoading: Boolean,
     onTeamClick: (Team) -> Unit,
 ) {
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val listState = rememberLazyListState()
     ScrollToTopOnTabReselect(TeamsRoute, listState)
+    val showSkeleton = rememberShowSkeleton(isEmpty = teams.isEmpty(), isLoading = isLoading)
 
     GlassHeaderScaffold(
         scrolled = listState.canScrollBackward,
         header = { ScreenHeader("Teams") },
     ) { padding ->
+        if (showSkeleton) {
+            ListSkeleton(PaddingValues(top = padding.calculateTopPadding()), lines = 2)
+            return@GlassHeaderScaffold
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),

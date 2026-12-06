@@ -7,7 +7,7 @@ import com.squads.app.data.ChannelMessage
 import com.squads.app.data.Team
 import com.squads.app.data.TeamsApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -38,14 +38,22 @@ class TeamsViewModel
         private val _error = MutableStateFlow<String?>(null)
         val error: StateFlow<String?> = _error
 
+        private val _channelLoading = MutableStateFlow(false)
+        val channelLoading: StateFlow<Boolean> = _channelLoading
+
+        private val _channelFailed = MutableStateFlow(false)
+        val channelFailed: StateFlow<Boolean> = _channelFailed
+
         private var lastLoadTime = 0L
-        private var channelJob: Job? = null
+        private val teamLoads = LatestLoad(viewModelScope, _isLoading)
+        private val channelLoads = LatestLoad(viewModelScope, _channelLoading)
 
         init {
             loadTeams()
             viewModelScope.launch {
                 authManager.onSessionStart().collect {
                     lastLoadTime = 0L
+                    channelLoads.cancel()
                     _teams.value = emptyList()
                     _selectedTeam.value = null
                     _channelMessages.value = emptyList()
@@ -65,22 +73,22 @@ class TeamsViewModel
             val now = System.currentTimeMillis()
             if (!forceRefresh && _teams.value.isNotEmpty() && now - lastLoadTime < 120_000) return
 
-            viewModelScope.launch {
-                _isLoading.value = true
+            teamLoads.launch {
                 _error.value = null
                 try {
                     val (_, teams) = api.getUserDetails()
                     _teams.value = teams
                     lastLoadTime = System.currentTimeMillis()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _error.value = e.message
-                } finally {
-                    _isLoading.value = false
                 }
             }
         }
 
         fun selectTeam(team: Team) {
+            channelLoads.cancel()
             _selectedTeam.value = team
             _selectedChannelName.value = null
             _channelMessages.value = emptyList()
@@ -93,21 +101,24 @@ class TeamsViewModel
         ) {
             _selectedChannelName.value = channelName
             val groupId = _selectedTeam.value?.groupId ?: ""
-            channelJob?.cancel()
-            channelJob =
-                viewModelScope.launch {
-                    try {
-                        val messages = api.getChannelMessages(teamId, channelId)
-                        _channelMessages.value = messages
-                        _channelMessages.value = api.resolveAndApplyBotIcons(messages, groupId)
-                    } catch (e: Exception) {
-                        _error.value = "Failed to load messages: ${e.message}"
-                    }
+            _channelFailed.value = false
+            channelLoads.launch {
+                try {
+                    val messages = api.getChannelMessages(teamId, channelId)
+                    _channelMessages.value = messages
+                    _channelMessages.value = api.resolveAndApplyBotIcons(messages, groupId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _channelFailed.value = true
+                    _error.value = "Failed to load messages: ${e.message}"
                 }
+            }
         }
 
         fun goBack() {
             if (_selectedChannelName.value != null) {
+                channelLoads.cancel()
                 _selectedChannelName.value = null
                 _channelMessages.value = emptyList()
             } else {

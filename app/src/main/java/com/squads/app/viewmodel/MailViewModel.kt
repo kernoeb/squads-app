@@ -9,6 +9,7 @@ import com.squads.app.data.MailFolder
 import com.squads.app.data.MailMessage
 import com.squads.app.data.repository.MailRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -54,6 +55,9 @@ class MailViewModel
         private val _isLoading = MutableStateFlow(false)
         val isLoading: StateFlow<Boolean> = _isLoading
 
+        private val _foldersLoading = MutableStateFlow(true)
+        val foldersLoading: StateFlow<Boolean> = _foldersLoading
+
         private val _isDetailLoading = MutableStateFlow(false)
         val isDetailLoading: StateFlow<Boolean> = _isDetailLoading
 
@@ -64,6 +68,8 @@ class MailViewModel
         val error: StateFlow<String?> = _error
 
         private var lastLoadTime = 0L
+        private val refreshes = LatestLoad(viewModelScope, _isLoading)
+        private val folderLoads = LatestLoad(viewModelScope, _foldersLoading)
 
         init {
             loadFolders()
@@ -79,7 +85,7 @@ class MailViewModel
         }
 
         private fun loadFolders() {
-            viewModelScope.launch {
+            folderLoads.launch {
                 try {
                     coroutineScope {
                         val foldersDeferred = async { mailRepository.getMailFolders() }
@@ -92,6 +98,8 @@ class MailViewModel
                         }
                     }
                     refreshMail(forceRefresh = true)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w("MailViewModel", "Failed to load folders", e)
                 }
@@ -99,6 +107,11 @@ class MailViewModel
         }
 
         fun onAppResumed() {
+            // With no folder yet there is nothing to refresh: retry the folders, which refresh the mail.
+            if (_currentFolderId.value == null) {
+                if (!_foldersLoading.value) loadFolders()
+                return
+            }
             val now = System.currentTimeMillis()
             if (now - lastLoadTime < 5_000) return
             refreshMail(forceRefresh = true)
@@ -115,16 +128,15 @@ class MailViewModel
             val now = System.currentTimeMillis()
             if (!forceRefresh && now - lastLoadTime < 60_000 && lastLoadTime > 0) return
 
-            viewModelScope.launch {
-                _isLoading.value = true
+            refreshes.launch {
                 _error.value = null
                 try {
                     mailRepository.refreshMail(folderId = _currentFolderId.value)
                     lastLoadTime = System.currentTimeMillis()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _error.value = e.message
-                } finally {
-                    _isLoading.value = false
                 }
             }
         }
