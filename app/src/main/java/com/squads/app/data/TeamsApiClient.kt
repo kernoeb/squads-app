@@ -825,10 +825,13 @@ class TeamsApiClient
         // Chat service payloads spell the key "messagetype", channel and chat-list ones "messageType".
         private fun JSONObject.contentHtml(): String {
             val type = str("messageType").ifEmpty { str("messagetype") }
-            if (type == MEDIA_CARD_TYPE) return CardHtml.fromMediaCard(str("content")).orEmpty()
+            // A card we cannot read still shows its fallback text, so its thread or preview is not lost.
+            if (type == MEDIA_CARD_TYPE) CardHtml.fromMediaCard(str("content"))?.let { return it }
             val html = HtmlParser.messageHtml(str("content"), type)
             // Some apps send their card in a property and only a summary, or nothing, in the content.
-            val cards = optJSONObject("properties")?.opt("cards") as? String ?: return html
+            // The property may come as a JSON string or as an array, and str() reads both as text.
+            val cards = optJSONObject("properties")?.str("cards").orEmpty()
+            if (cards.isBlank()) return html
             return html + CardHtml.fromCardsProperty(cards).orEmpty()
         }
 

@@ -71,6 +71,26 @@ class CardHtmlTest {
     }
 
     @Test
+    fun `underscores and stars in link urls are not read as emphasis`() {
+        val card = textCard("**[a](https://x.com/_layouts/a) and [b](https://y.com/b_)**")
+        assertEquals(
+            "<p><b><a href=\"https://x.com/_layouts/a\">a</a> and <a href=\"https://y.com/b_\">b</a></b></p>",
+            CardHtml.fromMediaCard(mediaCard(card)),
+        )
+    }
+
+    @Test
+    fun `rich text accepts plain string inlines and any case of bolder`() {
+        val card =
+            """[{"contentType":"application/vnd.microsoft.card.adaptive","content":{"body":[""" +
+                """{"type":"TextBlock","text":"Title","weight":"Bolder"},""" +
+                """{"type":"TextBlock","text":"hidden","isVisible":false},""" +
+                """{"type":"RichTextBlock","inlines":["plain ",{"type":"TextRun","text":"strong","weight":"Bolder"}]}""" +
+                """]}}]"""
+        assertEquals("<p><b>Title</b></p><p>plain <b>strong</b></p>", CardHtml.fromCardsProperty(card))
+    }
+
+    @Test
     fun `cards property is read the same way`() {
         val html = CardHtml.fromCardsProperty(adaptive)!!
         assertTrue(html.startsWith("<p>Build <b>42</b> finished</p>"))

@@ -59,6 +59,7 @@ internal object CardHtml {
         e: JSONObject,
         out: StringBuilder,
     ) {
+        if (!e.isVisible()) return
         when (e.str("type")) {
             "TextBlock", "RichTextBlock" -> paragraph(inline(e), out)
             "Container" -> elements(e.optJSONArray("items"), out)
@@ -88,29 +89,45 @@ internal object CardHtml {
         }
     }
 
-    /** The text of a column or cell, with its text blocks on one line. */
+    // The text of a column or cell, with its text blocks on one line.
     private fun List<JSONObject>.joinInline(): String =
-        map { holder ->
-            holder
-                .optJSONArray("items")
-                ?.objects()
-                .orEmpty()
-                .flatMap { if (it.str("type") == "ColumnSet") it.optJSONArray("columns")?.objects().orEmpty() else listOf(it) }
-                .map { if (it.has("items")) listOf(it).joinInline() else inline(it) }
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-        }.filter { it.isNotBlank() }.joinToString(" ")
+        filter { it.isVisible() }
+            .map { holder ->
+                holder
+                    .optJSONArray("items")
+                    ?.objects()
+                    .orEmpty()
+                    .filter { it.isVisible() }
+                    .flatMap { if (it.str("type") == "ColumnSet") it.optJSONArray("columns")?.objects().orEmpty() else listOf(it) }
+                    .map { if (it.has("items")) listOf(it).joinInline() else inline(it) }
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+            }.filter { it.isNotBlank() }
+            .joinToString(" ")
 
     private fun inline(e: JSONObject): String =
         when (e.str("type")) {
-            "TextBlock" -> markdown(e.str("text"))
-            "RichTextBlock" ->
-                e.optJSONArray("inlines")?.objects().orEmpty().joinToString("") { run ->
-                    val text = escape(run.str("text"))
-                    if (run.optString("weight") == "bolder") "<b>$text</b>" else text
+            "TextBlock" -> bold(markdown(e.str("text")), e)
+            "RichTextBlock" -> {
+                val inlines = e.optJSONArray("inlines") ?: JSONArray()
+                // An inline is a TextRun object, or a plain string.
+                (0 until inlines.length()).joinToString("") { i ->
+                    when (val run = inlines.opt(i)) {
+                        is String -> escape(run)
+                        is JSONObject -> bold(escape(run.str("text")), run)
+                        else -> ""
+                    }
                 }
+            }
             else -> ""
         }
+
+    private fun bold(
+        html: String,
+        e: JSONObject,
+    ): String = if (html.isNotBlank() && e.str("weight").equals("bolder", ignoreCase = true)) "<b>$html</b>" else html
+
+    private fun JSONObject.isVisible(): Boolean = optBoolean("isVisible", true)
 
     private fun actions(
         actions: JSONArray?,
@@ -192,13 +209,26 @@ internal object CardHtml {
             .append("</a></p>")
     }
 
-    /** The small Markdown subset cards use: links, bold, italics and line breaks. */
-    private fun markdown(text: String): String =
-        escape(text)
-            .replace(MD_LINK) { "<a href=\"${it.groupValues[2]}\">${it.groupValues[1]}</a>" }
+    // The small Markdown subset cards use: links, bold, italics and line breaks.
+    // Links are set aside first, so a "_" or "**" in a URL is never read as emphasis.
+    private fun markdown(text: String): String {
+        val links = mutableListOf<String>()
+        val marked =
+            escape(text.replace(LINK_MARK, ""))
+                .replace(MD_LINK) {
+                    links += "<a href=\"${it.groupValues[2]}\">${emphasis(it.groupValues[1])}</a>"
+                    LINK_MARK
+                }
+        return emphasis(marked)
+            .split(LINK_MARK)
+            .reduceIndexed { i, acc, part -> acc + links[i - 1] + part }
+            .replace("\n", "<br>")
+    }
+
+    private fun emphasis(html: String): String =
+        html
             .replace(MD_BOLD) { "<b>${it.groupValues[1]}</b>" }
             .replace(MD_ITALIC) { "<i>${it.groupValues[1]}</i>" }
-            .replace("\n", "<br>")
 
     private fun escape(text: String): String =
         text
@@ -207,6 +237,7 @@ internal object CardHtml {
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
 
+    private const val LINK_MARK = "\uE000"
     private val SWIFT_B64 = Regex("""<Swift\s+b64="([^"]+)"""")
     private val MD_LINK = Regex("""\[([^\]]+)]\(((?:https?|mailto):[^)\s]+)\)""")
     private val MD_BOLD = Regex("""\*\*(.+?)\*\*""")
