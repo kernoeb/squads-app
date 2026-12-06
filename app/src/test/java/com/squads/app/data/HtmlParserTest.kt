@@ -411,4 +411,56 @@ class HtmlParserTest {
         val expected = "Eve &lt;img src=x onerror=alert(1)&gt; &amp; Co"
         assertEquals(expected, name.escapeForTeamsHtml())
     }
+
+    @Test
+    fun `parseContentBlocks reads the image size from its attributes`() {
+        val html = """<p><img itemtype="http://schema.skype.com/AMSImage" width="480" height="240" src="https://x.com/a.png"></p>"""
+        assertEquals(listOf(ContentBlock.Image("https://x.com/a.png", 480, 240)), HtmlParser.parseContentBlocks(html))
+    }
+
+    @Test
+    fun `parseContentBlocks reads the image size from its style`() {
+        val html = """<p><img style="max-width: 100%; width: 300px; height:150.5px" src="https://x.com/a.png"></p>"""
+        assertEquals(listOf(ContentBlock.Image("https://x.com/a.png", 300, 150)), HtmlParser.parseContentBlocks(html))
+    }
+
+    @Test
+    fun `parseContentBlocks leaves the size empty when it is missing`() {
+        val html = """<p><img src="https://x.com/a.png"></p><p><img width="200" src="https://x.com/b.png"></p>"""
+        assertEquals(
+            listOf(ContentBlock.Image("https://x.com/a.png"), ContentBlock.Image("https://x.com/b.png")),
+            HtmlParser.parseContentBlocks(html),
+        )
+    }
+
+    @Test
+    fun `parseContentBlocks ignores an invalid image size`() {
+        val html =
+            """<p><img width="0" height="100" src="https://x.com/a.png"></p>""" +
+                """<p><img width="auto" height="100" src="https://x.com/b.png"></p>""" +
+                """<p><img width="-5" height="100" src="https://x.com/c.png"></p>"""
+        val images = HtmlParser.parseContentBlocks(html).filterIsInstance<ContentBlock.Image>()
+        assertEquals(3, images.size)
+        assertTrue(images.all { it.width == null && it.height == null }) { "$images" }
+    }
+
+    @Test
+    fun `parseContentBlocks still turns a sized emoji into text`() {
+        val html =
+            """<p>ok <img itemtype="http://schema.skype.com/Emoji" alt="🙂" style="width:20px; height:20px" """ +
+                """src="https://x.com/smile.png"></p>"""
+        val blocks = HtmlParser.parseContentBlocks(html)
+        assertEquals(1, blocks.size) { "$blocks" }
+        assertTrue("🙂" in (blocks[0] as ContentBlock.Text).html)
+    }
+
+    @Test
+    fun `messageBlocks keeps the image size through the cache`() {
+        val html = """<p><img width="64" height="32" src="https://x.com/cached.png"></p>"""
+        HtmlParser.clearCache()
+        val first = HtmlParser.messageBlocks(html, "", emptyList())
+        val second = HtmlParser.messageBlocks(html, "", emptyList())
+        assertEquals(listOf(ContentBlock.Image("https://x.com/cached.png", 64, 32)), second)
+        assertTrue(first === second)
+    }
 }

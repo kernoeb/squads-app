@@ -5,6 +5,12 @@ import android.text.method.LinkMovementMethod
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -332,19 +339,7 @@ fun MessageRow(
 
             contentBlocks.forEach { block ->
                 when (block) {
-                    is ContentBlock.Image -> {
-                        AsyncImage(
-                            model = block.url,
-                            contentDescription = "Image",
-                            modifier =
-                                Modifier
-                                    .widthIn(max = 350.dp)
-                                    .padding(vertical = 4.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onImageClick(block.url) },
-                            contentScale = ContentScale.FillWidth,
-                        )
-                    }
+                    is ContentBlock.Image -> MessageImage(block, onImageClick)
                     is ContentBlock.Text -> {
                         val linkedText =
                             remember(block.html, quoteBarColorArgb) {
@@ -389,4 +384,57 @@ fun MessageRow(
             }
         }
     }
+}
+
+private val IMAGE_MAX_WIDTH = 350.dp
+private val IMAGE_SHAPE = RoundedCornerShape(8.dp)
+
+@Composable
+private fun MessageImage(
+    block: ContentBlock.Image,
+    onImageClick: (String) -> Unit,
+) {
+    var loading by remember(block.url) { mutableStateOf(true) }
+    val width = block.width
+    val height = block.height
+    // The skeleton only holds the room while the image loads. The image keeps sizing itself from
+    // the loaded file, in pixels, so its final size does not depend on the size in the HTML.
+    Box {
+        if (loading && width != null && height != null) {
+            ImageSkeleton(
+                Modifier
+                    .widthIn(max = IMAGE_MAX_WIDTH)
+                    .width(with(LocalDensity.current) { width.toDp() })
+                    .padding(vertical = 4.dp)
+                    .aspectRatio(width.toFloat() / height)
+                    .clip(IMAGE_SHAPE),
+            )
+        }
+        AsyncImage(
+            model = block.url,
+            contentDescription = "Image",
+            modifier =
+                Modifier
+                    .widthIn(max = IMAGE_MAX_WIDTH)
+                    .padding(vertical = 4.dp)
+                    .clip(IMAGE_SHAPE)
+                    .clickable { onImageClick(block.url) },
+            contentScale = ContentScale.FillWidth,
+            onSuccess = { loading = false },
+            onError = { loading = false },
+        )
+    }
+}
+
+// Same pulse as the chat skeleton. The alpha is read in the layer, so only this box redraws.
+@Composable
+private fun ImageSkeleton(modifier: Modifier) {
+    val pulse by rememberInfiniteTransition(label = "imageSkeleton").animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val color = MaterialTheme.colorScheme.surfaceContainerHigh
+    Box(modifier.graphicsLayer { alpha = pulse }.background(color))
 }

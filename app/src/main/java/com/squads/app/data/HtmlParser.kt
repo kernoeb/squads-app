@@ -25,6 +25,8 @@ private val EXCESS_NEWLINES = Regex("\n{3,}")
 private val KEPT_SPACE = Regex("(?<= ) |^ ")
 private val LINE_END = Regex("\r?\n")
 private val HTML_TAG = Regex("<[a-zA-Z/!]")
+private val STYLE_WIDTH = Regex("(?<![-\\w])width\\s*:\\s*([0-9]+)(?:\\.[0-9]+)?\\s*px", RegexOption.IGNORE_CASE)
+private val STYLE_HEIGHT = Regex("(?<![-\\w])height\\s*:\\s*([0-9]+)(?:\\.[0-9]+)?\\s*px", RegexOption.IGNORE_CASE)
 private val FONT_SIZE = Regex("font-size\\s*:\\s*([0-9.]+)\\s*(px|pt)", RegexOption.IGNORE_CASE)
 
 // Only entities closed by ';'. Without it, "?a=1&times=2" in a URL would become "?a=1×=2".
@@ -46,8 +48,11 @@ sealed interface ContentBlock {
         val html: String,
     ) : ContentBlock
 
+    /** [width] and [height] are the size given in the message HTML, in CSS pixels, when known. */
     data class Image(
         val url: String,
+        val width: Int? = null,
+        val height: Int? = null,
     ) : ContentBlock
 }
 
@@ -182,7 +187,8 @@ object HtmlParser {
             cutAround(before.body(), nodeAt(before, pathTo(img)), keepBefore = true)
             addText(before.body())
             images.add(img.attr("src"))
-            blocks.add(ContentBlock.Image(img.attr("src")))
+            val size = imageSize(img)
+            blocks.add(ContentBlock.Image(img.attr("src"), size?.first, size?.second))
             cutAround(rest.body(), img, keepBefore = false)
         }
         addText(rest.body())
@@ -195,6 +201,18 @@ object HtmlParser {
 
         return blocks
     }
+
+    // The size lets the bubble keep room for the image before it loads.
+    private fun imageSize(img: Element): Pair<Int, Int>? {
+        val style = img.attr("style")
+        val width = img.attr("width").toPositiveIntOrNull() ?: STYLE_WIDTH.pixelsIn(style)
+        val height = img.attr("height").toPositiveIntOrNull() ?: STYLE_HEIGHT.pixelsIn(style)
+        return if (width != null && height != null) width to height else null
+    }
+
+    private fun Regex.pixelsIn(style: String): Int? = find(style)?.groupValues?.get(1)?.toPositiveIntOrNull()
+
+    private fun String.toPositiveIntOrNull(): Int? = trim().toIntOrNull()?.takeIf { it > 0 }
 
     private fun pathTo(node: Node): List<Int> =
         generateSequence(node) { it.parentNode() }
