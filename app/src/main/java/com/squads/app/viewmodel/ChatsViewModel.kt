@@ -99,6 +99,7 @@ class ChatsViewModel
         private val findingMessage = MutableStateFlow(false)
         private val messageFinds = LatestLoad(viewModelScope, findingMessage)
         private var findMessageJob: Job? = null
+        private var findTarget: Pair<String, String>? = null
 
         /** True while a page of older messages loads, for the search or for scrolling. */
         val loadingOlder: StateFlow<Boolean> =
@@ -471,6 +472,7 @@ class ChatsViewModel
             messageId: String,
         ) {
             findMessageJob?.cancel()
+            findTarget = chatId to messageId
             // Waits outside messageFinds: opening the chat cancels older loads, and would cancel the wait too.
             findMessageJob =
                 viewModelScope.launch {
@@ -493,6 +495,17 @@ class ChatsViewModel
                         }
                     }
                 }
+        }
+
+        /** Stops [findMessage] for this message only, so a page that closes late cannot stop the next one. */
+        fun stopFindingMessage(
+            chatId: String,
+            messageId: String,
+        ) {
+            if (findTarget != chatId to messageId) return
+            findTarget = null
+            findMessageJob?.cancel()
+            messageFinds.cancel()
         }
 
         /** True when the open chat may have older messages that the search has not loaded yet. */

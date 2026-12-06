@@ -218,7 +218,10 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                     chatsViewModel.openChat(route.chatId)
                                     route.messageId?.let { chatsViewModel.findMessage(route.chatId, it) }
                                     chatsViewModel.resumeMessagePolling(route.chatId)
-                                    onDispose { chatsViewModel.stopMessagePolling(route.chatId) }
+                                    onDispose {
+                                        chatsViewModel.stopMessagePolling(route.chatId)
+                                        route.messageId?.let { chatsViewModel.stopFindingMessage(route.chatId, it) }
+                                    }
                                 }
                                 ChatDetailScreen(
                                     viewModel = chatsViewModel,

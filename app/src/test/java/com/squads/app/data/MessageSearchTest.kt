@@ -25,6 +25,13 @@ class MessageSearchTest {
     }
 
     @Test
+    fun `parseHitSummary decodes entities and keeps highlights on the decoded text`() {
+        val summary = parseHitSummary("it&#39;s <c0>R&amp;D</c0> &lt;b&gt; time")
+        assertEquals("it's R&D <b> time", summary.text)
+        assertEquals(listOf("R&D"), summary.bold())
+    }
+
+    @Test
     fun `parseHitSummary replaces cut markers and collapses whitespace`() {
         val summary = parseHitSummary("  first part<ddd/>the\n\n<c0>plan</c0>   for   today  ")
         assertEquals("first part…the plan for today", summary.text)
@@ -98,7 +105,8 @@ class MessageSearchTest {
                     "id": "1700000000002",
                     "createdDateTime": "2026-11-19T08:00:00Z",
                     "from": {"emailAddress": {"name": "Sam Ortiz"}},
-                    "channelIdentity": {"teamId": "t1", "channelId": "19:chan@thread.tacv2"}
+                    "channelIdentity": {"teamId": "t1", "channelId": "19:chan@thread.tacv2"},
+                    "chatId": "19:chan@thread.tacv2"
                   }
                 },
                 {

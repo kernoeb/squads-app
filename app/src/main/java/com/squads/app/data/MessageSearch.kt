@@ -2,6 +2,7 @@ package com.squads.app.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.parser.Parser
 import java.time.LocalDateTime
 
 internal const val GRAPH_SEARCH_URL = "https://graph.microsoft.com/v1.0/search/query"
@@ -24,15 +25,15 @@ data class HitSummary(
 
 private val HIT_MARKER = Regex("</?c0>|<ddd/>")
 
-// Graph marks matched words with <c0>…</c0> and cut text with <ddd/>. Everything else is kept
-// as plain text: nothing here is ever read as HTML.
+// Graph marks matched words with <c0>…</c0> and cut text with <ddd/>. The text between them
+// is HTML-escaped: only its entities are decoded, nothing is ever read as markup.
 internal fun parseHitSummary(summary: String): HitSummary {
     val text = StringBuilder()
     val highlights = mutableListOf<IntRange>()
     var openAt = -1
     var last = 0
     for (marker in HIT_MARKER.findAll(summary)) {
-        text.append(summary, last, marker.range.first)
+        text.append(Parser.unescapeEntities(summary.substring(last, marker.range.first), false))
         last = marker.range.last + 1
         when (marker.value) {
             "<c0>" -> if (openAt < 0) openAt = text.length
@@ -43,7 +44,7 @@ internal fun parseHitSummary(summary: String): HitSummary {
             else -> text.append("…")
         }
     }
-    text.append(summary, last, summary.length)
+    text.append(Parser.unescapeEntities(summary.substring(last), false))
     return collapseWhitespace(text.toString(), highlights)
 }
 
@@ -91,7 +92,7 @@ internal fun messageSearchRequestBody(
     return JSONObject().put("requests", JSONArray().put(request)).toString()
 }
 
-// Channel posts have no chatId and cannot open in the Chats tab, so they are left out.
+// Channel posts cannot open in the Chats tab, so they are left out. Their chatId is the channel's.
 internal fun parseMessageSearchResponse(body: String): List<MessageSearchHit> =
     (JSONObject(body).optJSONArray("value") ?: JSONArray())
         .objects()
@@ -102,6 +103,8 @@ internal fun parseMessageSearchResponse(body: String): List<MessageSearchHit> =
             val chatId = resource.str("chatId")
             val messageId = resource.str("id")
             if (chatId.isEmpty() || messageId.isEmpty()) return@mapNotNull null
+            val channelId = resource.optJSONObject("channelIdentity")?.str("channelId")
+            if (!channelId.isNullOrEmpty()) return@mapNotNull null
             MessageSearchHit(
                 chatId = chatId,
                 messageId = messageId,

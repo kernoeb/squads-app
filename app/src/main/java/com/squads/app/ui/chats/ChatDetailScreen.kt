@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +90,9 @@ import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Duration
 
@@ -164,10 +167,18 @@ fun ChatDetailScreen(
     var jumpTarget by rememberSaveable(targetMessageId) { mutableStateOf(targetMessageId) }
     var jumpHighlightId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(search.isOpen) { if (search.isOpen) jumpTarget = null }
-    LaunchedEffect(jumpTarget, entered, itemIndexes) {
+    // Once the user scrolls, a message that is found late must not pull the list away.
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions
+            .filterIsInstance<DragInteraction.Start>()
+            .first()
+        jumpTarget = null
+    }
+    // Waits for the server page: it replaces the cached page, and the message may not be in it.
+    LaunchedEffect(jumpTarget, entered, itemIndexes, messagesLoading) {
         val id = jumpTarget ?: return@LaunchedEffect
         val index = itemIndexes[id] ?: return@LaunchedEffect
-        if (!entered) return@LaunchedEffect
+        if (!entered || messagesLoading) return@LaunchedEffect
         listState.animateScrollToItem(index)
         jumpHighlightId = id
         jumpTarget = null
