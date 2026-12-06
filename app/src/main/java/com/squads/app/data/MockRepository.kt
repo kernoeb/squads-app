@@ -728,7 +728,7 @@ class MockRepository
 
         // ─── Search ─────────────────────────────────────────────────
 
-        // Marks the match like the Graph search does, so demo results take the same parsing path.
+        // Marks the match like the search service does, so demo results take the same parsing path.
         fun searchMessages(query: String): List<MessageSearchHit> {
             val needle = query.trim()
             if (needle.isEmpty()) return emptyList()
@@ -746,8 +746,8 @@ class MockRepository
                     MessageSearchHit(
                         chatId = chat.id,
                         messageId = msg.id,
+                        sentAtMillis = msg.timestamp.toEpochMillis(),
                         senderName = msg.senderName,
-                        timestamp = msg.timestamp,
                         snippet = parseHitSummary(marked),
                     )
                 }

@@ -56,11 +56,11 @@ class SearchViewModel
             }
         }
 
-        // Set once the Graph token is refused for message search, so later searches skip it.
+        // Set once the search service refuses the sign-in, so later searches skip it.
         private var messageSearchDenied = false
         private var messageSearchFailureLogged = false
 
-        // Message search needs a Graph permission the sign-in may not grant. Any failure
+        // Message search uses a separate service the sign-in may not reach. Any failure
         // hides message results: the rest of the search works as before.
         private suspend fun searchMessages(query: String): List<MessageSearchHit> {
             if (messageSearchDenied) return emptyList()
@@ -69,7 +69,9 @@ class SearchViewModel
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is HttpException && (e.code == 401 || e.code == 403)) messageSearchDenied = true
+                if (e is HttpException && (e.code == 401 || e.code == 403 || e.errorCode == "invalid_grant")) {
+                    messageSearchDenied = true
+                }
                 if (!messageSearchFailureLogged) {
                     messageSearchFailureLogged = true
                     Log.w("SearchViewModel", "Message search failed, hiding message results: ${(e as? HttpException)?.summary ?: e}")
@@ -178,9 +180,10 @@ internal fun messageResults(
                 title = it.senderName,
                 subtitle = titles?.get(it.chatId) ?: "Chat",
                 preview = it.snippet.text,
-                id = it.messageId,
+                id = it.messageId.orEmpty(),
                 chatId = it.chatId,
                 timestamp = it.timestamp,
+                sentAtMillis = it.sentAtMillis,
                 previewHighlights = it.snippet.highlights,
             )
         }

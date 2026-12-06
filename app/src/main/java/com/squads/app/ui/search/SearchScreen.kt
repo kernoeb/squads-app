@@ -57,7 +57,7 @@ import com.squads.app.ui.navigation.Search as SearchRoute
 fun SearchScreen(
     viewModel: SearchViewModel = hiltViewModel(),
     onChatClick: (chatId: String) -> Unit = {},
-    onMessageClick: (chatId: String, messageId: String) -> Unit = { _, _ -> },
+    onMessageClick: (chatId: String, messageId: String?, sentAt: Long?) -> Unit = { _, _, _ -> },
     onMailClick: (mailId: String) -> Unit = {},
 ) {
     val query by viewModel.query.collectAsState()
@@ -134,13 +134,21 @@ fun SearchScreen(
             ) {
                 results.groupBy { it.type }.forEach { (type, section) ->
                     item(key = "header-$type", contentType = "header") { SectionHeader(sectionTitle(type)) }
-                    items(section, key = { "${it.type}-${it.chatId}-${it.id}" }, contentType = { it.type }) { result ->
+                    items(section, key = { "${it.type}-${it.chatId}-${it.id}-${it.sentAtMillis}" }, contentType = { it.type }) { result ->
                         SearchResultRow(
                             result = result,
                             onClick =
                                 when (result.type) {
                                     SearchResultType.CHAT -> ({ onChatClick(result.id) })
-                                    SearchResultType.MESSAGE -> ({ onMessageClick(result.chatId, result.id) })
+                                    SearchResultType.MESSAGE -> (
+                                        {
+                                            onMessageClick(
+                                                result.chatId,
+                                                result.id.ifEmpty { null },
+                                                result.sentAtMillis,
+                                            )
+                                        }
+                                    )
                                     SearchResultType.MAIL -> ({ onMailClick(result.id) })
                                     SearchResultType.CALENDAR -> null
                                 },

@@ -26,12 +26,16 @@ interface SearchTarget : NavKey {
     val fromSearch: Boolean
 }
 
-/** [messageId], when set, is a message to scroll to and highlight once the chat opens. */
+/**
+ * [messageId] or [sentAt], when set, name a message to scroll to and highlight once the chat opens.
+ * [sentAt] is in epoch milliseconds, for a message whose id is not known.
+ */
 @Serializable
 data class ChatDetail(
     val chatId: String,
     override val fromSearch: Boolean = false,
     val messageId: String? = null,
+    val sentAt: Long? = null,
 ) : SearchTarget
 
 @Serializable

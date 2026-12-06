@@ -104,7 +104,7 @@ private const val JUMP_HIGHLIGHT_MS = 3_000L
 fun ChatDetailScreen(
     viewModel: ChatsViewModel,
     onBack: () -> Unit,
-    targetMessageId: String? = null,
+    jumpToFoundMessage: Boolean = false,
 ) {
     val chat by viewModel.selectedChat.collectAsState()
     val messages by viewModel.messages.collectAsState()
@@ -164,24 +164,26 @@ fun ChatDetailScreen(
     }
 
     // A message opened from the Search tab: scroll to it once its page is loaded, then tint it for a moment.
-    var jumpTarget by rememberSaveable(targetMessageId) { mutableStateOf(targetMessageId) }
+    val foundMessageId by viewModel.foundMessageId.collectAsState()
+    var jumpPending by rememberSaveable { mutableStateOf(jumpToFoundMessage) }
     var jumpHighlightId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(search.isOpen) { if (search.isOpen) jumpTarget = null }
+    LaunchedEffect(search.isOpen) { if (search.isOpen) jumpPending = false }
     // Once the user scrolls, a message that is found late must not pull the list away.
     LaunchedEffect(listState) {
         listState.interactionSource.interactions
             .filterIsInstance<DragInteraction.Start>()
             .first()
-        jumpTarget = null
+        jumpPending = false
     }
     // Waits for the server page: it replaces the cached page, and the message may not be in it.
-    LaunchedEffect(jumpTarget, entered, itemIndexes, messagesLoading) {
-        val id = jumpTarget ?: return@LaunchedEffect
+    LaunchedEffect(jumpPending, foundMessageId, entered, itemIndexes, messagesLoading) {
+        if (!jumpPending) return@LaunchedEffect
+        val id = foundMessageId ?: return@LaunchedEffect
         val index = itemIndexes[id] ?: return@LaunchedEffect
         if (!entered || messagesLoading) return@LaunchedEffect
         listState.animateScrollToItem(index)
         jumpHighlightId = id
-        jumpTarget = null
+        jumpPending = false
     }
     LaunchedEffect(jumpHighlightId) {
         if (jumpHighlightId != null) {

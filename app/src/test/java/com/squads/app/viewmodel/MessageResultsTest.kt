@@ -4,6 +4,7 @@ import com.squads.app.data.ChatConversation
 import com.squads.app.data.HitSummary
 import com.squads.app.data.MessageSearchHit
 import com.squads.app.data.SearchResultType
+import com.squads.app.data.toEpochMillis
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -15,7 +16,7 @@ class MessageResultsTest {
     private fun hit(
         chatId: String,
         id: String,
-    ) = MessageSearchHit(chatId, id, "Robin Hale", now, HitSummary("lunch plans", listOf(0..4)))
+    ) = MessageSearchHit(chatId, id, now.toEpochMillis(), "Robin Hale", HitSummary("lunch plans", listOf(0..4)))
 
     private val chats = listOf(ChatConversation("chat-1", "Garden club", "", now))
 
@@ -29,12 +30,18 @@ class MessageResultsTest {
         assertEquals("m1", result.id)
         assertEquals("chat-1", result.chatId)
         assertEquals(now, result.timestamp)
+        assertEquals(now.toEpochMillis(), result.sentAtMillis)
         assertEquals(listOf(0..4), result.previewHighlights)
     }
 
     @Test
     fun `messageResults drops hits from chats the app cannot open`() {
         assertTrue(messageResults(listOf(hit("chat-9", "m1")), chats).isEmpty())
+    }
+
+    @Test
+    fun `messageResults leaves the id empty when the search gave none`() {
+        assertEquals("", messageResults(listOf(hit("chat-1", "m1").copy(messageId = null)), chats).single().id)
     }
 
     @Test

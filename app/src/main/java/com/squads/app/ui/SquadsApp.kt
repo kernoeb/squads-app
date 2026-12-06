@@ -64,6 +64,7 @@ import com.squads.app.ui.teams.TeamsScreen
 import com.squads.app.viewmodel.AuthViewModel
 import com.squads.app.viewmodel.ChatsViewModel
 import com.squads.app.viewmodel.MailViewModel
+import com.squads.app.viewmodel.MessageTarget
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
@@ -213,19 +214,25 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                 val chatsViewModel: ChatsViewModel = hiltViewModel()
                                 // A system back gesture skips onBack: stop polling when the page leaves instead.
                                 // A rotation also disposes the page, so polling starts again when it comes back.
-                                DisposableEffect(route.chatId, route.messageId) {
+                                val target =
+                                    if (route.messageId != null || route.sentAt != null) {
+                                        MessageTarget(route.messageId, route.sentAt)
+                                    } else {
+                                        null
+                                    }
+                                DisposableEffect(route.chatId, target) {
                                     // Search and a restored page only know the chat id.
                                     chatsViewModel.openChat(route.chatId)
-                                    route.messageId?.let { chatsViewModel.findMessage(route.chatId, it) }
+                                    target?.let { chatsViewModel.findMessage(route.chatId, it) }
                                     chatsViewModel.resumeMessagePolling(route.chatId)
                                     onDispose {
                                         chatsViewModel.stopMessagePolling(route.chatId)
-                                        route.messageId?.let { chatsViewModel.stopFindingMessage(route.chatId, it) }
+                                        target?.let { chatsViewModel.stopFindingMessage(route.chatId, it) }
                                     }
                                 }
                                 ChatDetailScreen(
                                     viewModel = chatsViewModel,
-                                    targetMessageId = route.messageId,
+                                    jumpToFoundMessage = target != null,
                                     onBack = {
                                         chatsViewModel.stopMessagePolling()
                                         navigator.goBack()
@@ -286,10 +293,10 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                 onChatClick = { chatId ->
                                     navigator.openFromSearch(ChatsList, ChatDetail(chatId = chatId, fromSearch = true))
                                 },
-                                onMessageClick = { chatId, messageId ->
+                                onMessageClick = { chatId, messageId, sentAt ->
                                     navigator.openFromSearch(
                                         ChatsList,
-                                        ChatDetail(chatId = chatId, fromSearch = true, messageId = messageId),
+                                        ChatDetail(chatId = chatId, fromSearch = true, messageId = messageId, sentAt = sentAt),
                                     )
                                 },
                                 onMailClick = { mailId ->

@@ -3,19 +3,29 @@ package com.squads.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.parser.Parser
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.UUID
 
-internal const val GRAPH_SEARCH_URL = "https://graph.microsoft.com/v1.0/search/query"
+internal const val SUBSTRATE_SEARCH_URL = "https://substrate.office.com/search/api/v2/query"
 internal const val MESSAGE_SEARCH_PAGE_SIZE = 25
 
-/** A chat message found by the Graph search, with its snippet split into text and matched words. */
+/**
+ * A chat message found by the Teams search, with its snippet split into text and matched words.
+ * [messageId] is the chat service id when the search gives one. [sentAtMillis] helps find the message
+ * when it does not: chat service ids are the arrival time in epoch milliseconds.
+ */
 data class MessageSearchHit(
     val chatId: String,
-    val messageId: String,
+    val messageId: String?,
+    val sentAtMillis: Long?,
     val senderName: String,
-    val timestamp: LocalDateTime?,
     val snippet: HitSummary,
-)
+) {
+    val timestamp: LocalDateTime?
+        get() = sentAtMillis?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
+}
 
 /** Plain text, and the ranges of it that matched the query. */
 data class HitSummary(
@@ -23,25 +33,31 @@ data class HitSummary(
     val highlights: List<IntRange> = emptyList(),
 )
 
-private val HIT_MARKER = Regex("</?c0>|<ddd/>")
+private val HIT_TAG = Regex("</?[A-Za-z][^<>]*>")
+private val HIGHLIGHT_OPEN = setOf("<c0>", "<b>")
+private val HIGHLIGHT_CLOSE = setOf("</c0>", "</b>")
+private const val CUT_TAG = "<ddd/>"
+private val CHAT_SERVICE_ID = Regex("^<?(\\d{10,16})(@[^>]*)?>?$")
+private const val CHANNEL_POST_MARK = ";messageid="
 
-// Graph marks matched words with <c0>…</c0> and cut text with <ddd/>. The text between them
-// is HTML-escaped: only its entities are decoded, nothing is ever read as markup.
+// Matched words come inside <c0>…</c0> or <b>…</b>, and cut text as <ddd/>. Other tags are dropped.
+// The text between tags is HTML-escaped: only its entities are decoded, never read as markup.
 internal fun parseHitSummary(summary: String): HitSummary {
     val text = StringBuilder()
     val highlights = mutableListOf<IntRange>()
     var openAt = -1
     var last = 0
-    for (marker in HIT_MARKER.findAll(summary)) {
-        text.append(Parser.unescapeEntities(summary.substring(last, marker.range.first), false))
-        last = marker.range.last + 1
-        when (marker.value) {
-            "<c0>" -> if (openAt < 0) openAt = text.length
-            "</c0>" -> {
+    for (tag in HIT_TAG.findAll(summary)) {
+        text.append(Parser.unescapeEntities(summary.substring(last, tag.range.first), false))
+        last = tag.range.last + 1
+        val name = tag.value.lowercase().replace(" ", "")
+        when {
+            name in HIGHLIGHT_OPEN -> if (openAt < 0) openAt = text.length
+            name in HIGHLIGHT_CLOSE -> {
                 if (openAt in 0 until text.length) highlights += openAt until text.length
                 openAt = -1
             }
-            else -> text.append("…")
+            name == CUT_TAG -> text.append("…")
         }
     }
     text.append(Parser.unescapeEntities(summary.substring(last), false))
@@ -80,42 +96,54 @@ private fun collapseWhitespace(
 internal fun messageSearchRequestBody(
     query: String,
     size: Int = MESSAGE_SEARCH_PAGE_SIZE,
+    newId: () -> String = { UUID.randomUUID().toString() },
 ): String? {
     val term = query.trim()
     if (term.isEmpty()) return null
     val request =
         JSONObject()
-            .put("entityTypes", JSONArray().put("chatMessage"))
+            .put("entityType", "Message")
+            .put("contentSources", JSONArray().put("Teams"))
             .put("query", JSONObject().put("queryString", term))
-            .put("from", 0)
             .put("size", size)
-    return JSONObject().put("requests", JSONArray().put(request)).toString()
+            .put("from", 0)
+    return JSONObject()
+        .put("entityRequests", JSONArray().put(request))
+        .put("cvid", newId())
+        .put("logicalId", newId())
+        .put("scenario", JSONObject().put("Name", "powerbar"))
+        .toString()
 }
 
-// Channel posts cannot open in the Chats tab, so they are left out. Their chatId is the channel's.
+// Channel posts cannot open in the Chats tab, so they are left out.
 internal fun parseMessageSearchResponse(body: String): List<MessageSearchHit> =
-    (JSONObject(body).optJSONArray("value") ?: JSONArray())
+    (JSONObject(body).optJSONArray("EntitySets") ?: JSONArray())
         .objects()
-        .flatMap { it.optJSONArray("hitsContainers")?.objects().orEmpty() }
-        .flatMap { it.optJSONArray("hits")?.objects().orEmpty() }
+        .flatMap { it.optJSONArray("ResultSets")?.objects().orEmpty() }
+        .flatMap { it.optJSONArray("Results")?.objects().orEmpty() }
         .mapNotNull { hit ->
-            val resource = hit.optJSONObject("resource") ?: return@mapNotNull null
-            val chatId = resource.str("chatId")
-            val messageId = resource.str("id")
-            if (chatId.isEmpty() || messageId.isEmpty()) return@mapNotNull null
-            val channelId = resource.optJSONObject("channelIdentity")?.str("channelId")
-            if (!channelId.isNullOrEmpty()) return@mapNotNull null
+            val source = hit.optJSONObject("Source") ?: return@mapNotNull null
+            val chatId = source.str("ClientConversationId")
+            if (chatId.isEmpty() || CHANNEL_POST_MARK in chatId) return@mapNotNull null
+            val messageId = CHAT_SERVICE_ID.find(source.str("InternetMessageId").trim())?.groupValues?.get(1)
+            val sent = parseTimestamp(source.str("DateTimeSent")).takeIf { it != LocalDateTime.MIN }
+            val email = source.optJSONObject("From")?.optJSONObject("EmailAddress")
+            val summary = hit.str("HitHighlightedSummary")
             MessageSearchHit(
                 chatId = chatId,
                 messageId = messageId,
+                sentAtMillis = sent?.toEpochMillis() ?: messageId?.toLongOrNull(),
                 senderName =
-                    resource
-                        .optJSONObject("from")
-                        ?.optJSONObject("emailAddress")
-                        ?.str("name")
+                    email
+                        ?.str("Name")
                         .orEmpty()
+                        .ifEmpty { email?.str("Address").orEmpty() }
                         .ifEmpty { "Unknown" },
-                timestamp = parseTimestamp(resource.str("createdDateTime")).takeIf { it != LocalDateTime.MIN },
-                snippet = parseHitSummary(hit.str("summary")),
+                snippet =
+                    if (summary.isNotBlank()) {
+                        parseHitSummary(summary)
+                    } else {
+                        collapseWhitespace(source.str("Preview"), emptyList())
+                    },
             )
-        }.distinctBy { it.chatId to it.messageId }
+        }.distinctBy { Triple(it.chatId, it.messageId, it.sentAtMillis) }

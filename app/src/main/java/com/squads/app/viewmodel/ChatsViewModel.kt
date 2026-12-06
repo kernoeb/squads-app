@@ -99,7 +99,10 @@ class ChatsViewModel
         private val findingMessage = MutableStateFlow(false)
         private val messageFinds = LatestLoad(viewModelScope, findingMessage)
         private var findMessageJob: Job? = null
-        private var findTarget: Pair<String, String>? = null
+        private var findTarget: Pair<String, MessageTarget>? = null
+
+        private val _foundMessageId = MutableStateFlow<String?>(null)
+        val foundMessageId: StateFlow<String?> = _foundMessageId
 
         /** True while a page of older messages loads, for the search or for scrolling. */
         val loadingOlder: StateFlow<Boolean> =
@@ -464,15 +467,17 @@ class ChatsViewModel
         }
 
         /**
-         * Loads older pages of [chatId] until [messageId] is shown, there is no older page,
+         * Loads older pages of [chatId] until [target] is shown, there is no older page,
          * or [CHAT_SEARCH_MESSAGE_CAP] messages are shown. Call it after [openChat].
+         * The id of the message, once found, goes to [foundMessageId].
          */
         fun findMessage(
             chatId: String,
-            messageId: String,
+            target: MessageTarget,
         ) {
             findMessageJob?.cancel()
-            findTarget = chatId to messageId
+            findTarget = chatId to target
+            _foundMessageId.value = null
             // Waits outside messageFinds: opening the chat cancels older loads, and would cancel the wait too.
             findMessageJob =
                 viewModelScope.launch {
@@ -481,13 +486,18 @@ class ChatsViewModel
                             combine(_selectedChat, _messagesLoading) { chat, loading -> chat?.id == chatId && !loading }
                                 .first { it }
                         }
-                    if (ready == null || _messages.value.any { it.id == messageId }) return@launch
+                    if (ready == null) return@launch
+                    val found = { findTargetMessage(_messages.value, target) }
+                    found()?.let {
+                        _foundMessageId.value = it
+                        return@launch
+                    }
                     messageFinds.launch {
                         try {
-                            val wanted = { _messages.value.none { it.id == messageId } && canLoadOlder() }
-                            while (loadOlderPage(chatId, wanted)) {
+                            while (loadOlderPage(chatId) { found() == null && canLoadOlder() }) {
                                 // Each turn loads one page.
                             }
+                            if (_selectedChat.value?.id == chatId) _foundMessageId.value = found()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -500,12 +510,13 @@ class ChatsViewModel
         /** Stops [findMessage] for this message only, so a page that closes late cannot stop the next one. */
         fun stopFindingMessage(
             chatId: String,
-            messageId: String,
+            target: MessageTarget,
         ) {
-            if (findTarget != chatId to messageId) return
+            if (findTarget != chatId to target) return
             findTarget = null
             findMessageJob?.cancel()
             messageFinds.cancel()
+            _foundMessageId.value = null
         }
 
         /** True when the open chat may have older messages that the search has not loaded yet. */
