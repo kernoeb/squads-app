@@ -1,16 +1,27 @@
-# Squads
+<p align="center">
+  <img src=".github/assets/icon.svg" width="96" height="96" alt="Squads icon">
+</p>
+
+<h1 align="center">Squads</h1>
 
 <p align="center">
-  <a href="https://github.com/kernoeb/squads-app/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kernoeb/squads-app?label=release&color=6750A4"></a>
-  <a href="https://github.com/kernoeb/squads-app/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/kernoeb/squads-app/total?color=6750A4"></a>
+  A fast, native Android client for Microsoft Teams and Outlook.<br>
+  Chats, mail, calendar and teams in one clean app, built with Jetpack Compose and Material 3 Expressive.
+</p>
+
+<p align="center">
+  <a href="https://github.com/kernoeb/squads-app/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kernoeb/squads-app?label=release&color=4F46E5"></a>
+  <a href="https://github.com/kernoeb/squads-app/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/kernoeb/squads-app/total?color=4F46E5"></a>
   <a href="https://github.com/kernoeb/squads-app/actions/workflows/release.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/kernoeb/squads-app/release.yml?label=build"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/kernoeb/squads-app"></a>
 </p>
 
-A native Android client for Microsoft Teams & Outlook — built with Jetpack Compose and Material 3 Expressive.
+<p align="center">
+  <a href="https://github.com/kernoeb/squads-app/releases/latest/download/app-release.apk"><img alt="Download APK" src="https://img.shields.io/badge/Download-APK-4F46E5?style=for-the-badge&logo=android&logoColor=white"></a>
+</p>
 
-Squads lets you access your chats, emails, calendar, and teams through a clean, fast, alternative interface. It authenticates via Microsoft's device code OAuth flow and talks directly to the Graph API and Teams APIs.
+Squads talks directly to Microsoft Graph and the Teams services. You sign in with your work or school account through Microsoft's device code flow, or try it first with demo data.
 
 ## Screenshots
 
@@ -38,9 +49,7 @@ Squads lets you access your chats, emails, calendar, and teams through a clean, 
 
 ## Install
 
-<a href="https://github.com/kernoeb/squads-app/releases/latest/download/app-release.apk"><img alt="Download APK" src="https://img.shields.io/badge/Download-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
-
-Download `app-release.apk` from the [latest release](https://github.com/kernoeb/squads-app/releases/latest) and open it on your phone. Each new version installs over the previous one and keeps your login.
+Download the APK with the button above, or from the [latest release](https://github.com/kernoeb/squads-app/releases/latest), and open it on your phone. Each new version installs over the previous one and keeps your login.
 
 ## Build from source
 
