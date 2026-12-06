@@ -19,12 +19,14 @@ internal fun findMatches(
         .map { it.id }
 }
 
-// A refresh brings only the newest page: keep the older messages loaded before it.
+// A refresh brings only the newest page. Keep the shown messages from before it, including
+// those that new messages pushed out of it, or a gap opens above the newest page.
 internal fun withOlder(
-    older: List<ChatMessage>,
+    shown: List<ChatMessage>,
     latest: List<ChatMessage>,
 ): List<ChatMessage> {
-    if (older.isEmpty()) return latest
     val latestIds = latest.mapTo(HashSet()) { it.id }
-    return older.filterNot { it.id in latestIds } + latest
+    val firstInLatest = shown.indexOfFirst { it.id in latestIds }
+    val before = if (firstInLatest < 0) shown else shown.subList(0, firstInLatest)
+    return before.filterNot { it.id.startsWith(LOCAL_ID_PREFIX) || it.id in latestIds } + latest
 }

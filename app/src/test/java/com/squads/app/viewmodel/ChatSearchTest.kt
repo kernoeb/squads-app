@@ -41,21 +41,28 @@ class ChatSearchTest {
     }
 
     @Test
-    fun `withOlder puts older messages before the latest page`() {
-        val older = listOf(msg("1"), msg("2"))
+    fun `withOlder puts the shown older messages before the latest page`() {
+        val shown = listOf(msg("1"), msg("2"), msg("3"))
         val latest = listOf(msg("3"), msg("4"))
-        assertEquals(listOf("1", "2", "3", "4"), withOlder(older, latest).map { it.id })
+        assertEquals(listOf("1", "2", "3", "4"), withOlder(shown, latest).map { it.id })
     }
 
     @Test
-    fun `withOlder drops older messages that the latest page also holds`() {
-        val older = listOf(msg("1"), msg("2"), msg("3"))
-        val latest = listOf(msg("3"), msg("4"))
-        assertEquals(listOf("1", "2", "3", "4"), withOlder(older, latest).map { it.id })
+    fun `withOlder keeps messages that new ones pushed out of the latest page`() {
+        val shown = listOf(msg("1"), msg("2"), msg("3"), msg("4"))
+        val latest = listOf(msg("4"), msg("5"))
+        assertEquals(listOf("1", "2", "3", "4", "5"), withOlder(shown, latest).map { it.id })
     }
 
     @Test
-    fun `withOlder returns the latest page when nothing older is loaded`() {
+    fun `withOlder leaves local copies to the latest page`() {
+        val shown = listOf(msg("local-1"), msg("2"))
+        val latest = listOf(msg("3"))
+        assertEquals(listOf("2", "3"), withOlder(shown, latest).map { it.id })
+    }
+
+    @Test
+    fun `withOlder returns the latest page when nothing is shown`() {
         val latest = listOf(msg("3"))
         assertEquals(latest, withOlder(emptyList(), latest))
     }

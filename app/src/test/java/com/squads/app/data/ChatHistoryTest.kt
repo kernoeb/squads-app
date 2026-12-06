@@ -32,7 +32,23 @@ class ChatHistoryTest {
     }
 
     @Test
-    fun `parseOlderPageUrl rejects a link to another host`() {
-        assertNull(parseOlderPageUrl(body("https://example.org/conversations/19:abc/messages?syncState=x"), prefix))
+    fun `parseOlderPageUrl keeps only the query of a link to another host`() {
+        val link = "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Aabc/messages?startTime=1&syncState=xyz"
+        assertEquals("$prefix?startTime=1&syncState=xyz", parseOlderPageUrl(body(link), prefix))
+    }
+
+    @Test
+    fun `parseOlderPageUrl rejects a link to another chat`() {
+        assertNull(
+            parseOlderPageUrl(
+                body("https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/conversations/19:other/messages?syncState=x"),
+                prefix,
+            ),
+        )
+    }
+
+    @Test
+    fun `parseOlderPageUrl returns null for a link without a query`() {
+        assertNull(parseOlderPageUrl(body(prefix), prefix))
     }
 }

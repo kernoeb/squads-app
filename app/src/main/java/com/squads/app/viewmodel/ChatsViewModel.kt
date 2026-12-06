@@ -83,14 +83,15 @@ class ChatsViewModel
 
         private val olderSearches = LatestLoad(viewModelScope, _searchingOlder)
 
-        // Messages from pages older than the newest one, loaded by the search.
-        private var olderMessages: List<ChatMessage> = emptyList()
+        // True once the search has shown messages from pages older than the newest one.
+        private var olderLoaded = false
         private var olderPageUrl: String? = null
         private var noOlderPages = false
 
         @Volatile
         private var myDisplayName: String? = null
         private var chatPollingJob: Job? = null
+        private var openChatJob: Job? = null
         private var messagePollingJob: Job? = null
         private var chatRefreshJob: Job? = null
         private var messageRefreshJob: Job? = null
@@ -155,6 +156,7 @@ class ChatsViewModel
             chatRefreshes.cancel()
             olderSearches.cancel()
             resetOlderMessages()
+            openChatJob?.cancel()
             chatPollingJob?.cancel()
             messagePollingJob?.cancel()
             chatRefreshJob?.cancel()
@@ -293,20 +295,35 @@ class ChatsViewModel
         /** Opens a chat known only by its id, for example from a search result. Waits for the chat list if needed. */
         fun openChat(chatId: String) {
             if (_selectedChat.value?.id == chatId) return
-            viewModelScope.launch {
-                val chat =
-                    withTimeoutOrNull(OPEN_CHAT_TIMEOUT_MS) {
-                        _chats.first { list -> list.any { it.id == chatId } }.first { it.id == chatId }
-                    }
-                if (chat == null) {
-                    _error.value = "Chat not found"
-                } else if (_selectedChat.value?.id != chatId) {
-                    selectChat(chat)
-                }
+            _chats.value.firstOrNull { it.id == chatId }?.let {
+                selectChat(it)
+                return
             }
+            // Do not leave the previous chat on screen, or a message typed now would go to it.
+            openChatJob?.cancel()
+            olderSearches.cancel()
+            resetOlderMessages()
+            stopMessagePolling()
+            _selectedChat.value = null
+            _messages.value = emptyList()
+            _messagesLoading.value = true
+            openChatJob =
+                viewModelScope.launch {
+                    val chat =
+                        withTimeoutOrNull(OPEN_CHAT_TIMEOUT_MS) {
+                            _chats.first { list -> list.any { it.id == chatId } }.first { it.id == chatId }
+                        }
+                    if (chat == null) {
+                        _messagesLoading.value = false
+                        _error.value = "Chat not found"
+                    } else {
+                        selectChat(chat)
+                    }
+                }
         }
 
         fun selectChat(chat: ChatConversation) {
+            openChatJob?.cancel()
             olderSearches.cancel()
             resetOlderMessages()
             _selectedChat.value = chat
@@ -343,11 +360,13 @@ class ChatsViewModel
             startMessagePolling(chat.id)
         }
 
-        private fun mergeWithOptimistic(server: List<ChatMessage>): List<ChatMessage> =
-            withOlder(olderMessages, mergeWithOptimistic(_messages.value, server))
+        private fun mergeWithOptimistic(server: List<ChatMessage>): List<ChatMessage> {
+            val merged = mergeWithOptimistic(_messages.value, server)
+            return if (olderLoaded) withOlder(_messages.value, merged) else merged
+        }
 
         private fun resetOlderMessages() {
-            olderMessages = emptyList()
+            olderLoaded = false
             olderPageUrl = null
             noOlderPages = false
         }
@@ -399,7 +418,7 @@ class ChatsViewModel
             if (page.olderPageUrl == null || page.messages.isEmpty()) noOlderPages = true
             val shownIds = _messages.value.mapTo(HashSet()) { it.id }
             val added = page.messages.filterNot { it.id in shownIds }
-            olderMessages = added + olderMessages
+            if (added.isNotEmpty()) olderLoaded = true
             _messages.value = added + _messages.value
             return added.isNotEmpty() && !noOlderPages
         }
@@ -498,7 +517,7 @@ class ChatsViewModel
             content: String,
             replyTo: ChatMessage? = null,
         ) {
-            if (content.isBlank()) return
+            if (content.isBlank() || chatId.isBlank()) return
 
             val senderObjectId = api.myUserId.value ?: ""
             val senderDisplayName = myDisplayName ?: "You"

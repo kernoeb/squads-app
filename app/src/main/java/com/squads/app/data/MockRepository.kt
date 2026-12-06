@@ -359,12 +359,15 @@ class MockRepository
                 allMail
             }
 
-        fun searchMail(query: String): List<MailMessage> =
-            allMail.filter {
-                it.subject.contains(query, ignoreCase = true) ||
-                    it.bodyPreview.contains(query, ignoreCase = true) ||
-                    it.fromName.contains(query, ignoreCase = true)
+        fun searchMail(query: String): List<MailMessage> {
+            val term = query.trim()
+            if (term.isEmpty()) return emptyList()
+            return allMail.filter {
+                it.subject.contains(term, ignoreCase = true) ||
+                    it.bodyPreview.contains(term, ignoreCase = true) ||
+                    it.fromName.contains(term, ignoreCase = true)
             }
+        }
 
         fun getMailDetail(messageId: String): MailMessage {
             val mail = allMail.first { it.id == messageId }

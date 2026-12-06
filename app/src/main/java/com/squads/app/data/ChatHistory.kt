@@ -1,5 +1,7 @@
 package com.squads.app.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 /** One page of chat messages, oldest first, with the link to the page before it if there is one. */
@@ -8,18 +10,18 @@ data class ChatMessagePage(
     val olderPageUrl: String?,
 )
 
-/**
- * Reads the link to older messages from a chat service answer.
- * Returns null when there is none, or when it leaves [conversationsPrefix]: the link gets our token.
- */
+// The link to older messages, rebuilt on [messagesUrl], or null when there is none or it is for another chat.
+// Teams may answer with its own regional host: only the paging query is kept, so our token stays on our host.
 internal fun parseOlderPageUrl(
     body: String,
-    conversationsPrefix: String,
+    messagesUrl: String,
 ): String? {
     val link =
         JSONObject(body)
             .optJSONObject("_metadata")
             ?.str("backwardLink")
-            .orEmpty()
-    return link.takeIf { it.startsWith(conversationsPrefix) }
+            ?.toHttpUrlOrNull() ?: return null
+    if (link.pathSegments.takeLast(3) != messagesUrl.toHttpUrl().pathSegments.takeLast(3)) return null
+    val query = link.encodedQuery?.takeIf { it.isNotEmpty() } ?: return null
+    return "$messagesUrl?$query"
 }

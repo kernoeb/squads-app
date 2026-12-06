@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
@@ -125,14 +126,14 @@ fun rememberChatSearch(
     LaunchedEffect(state.query, state.isOpen) {
         state.settled = false
         state.wantOlderThan = null
-        if (!active) {
-            viewModel.searchOlderMessages("")
-            return@LaunchedEffect
-        }
+        // A load for the previous query would keep the Older button disabled.
+        viewModel.searchOlderMessages("")
+        if (!active) return@LaunchedEffect
         delay(SEARCH_DEBOUNCE_MS)
         if (findMatches(viewModel.messages.value, state.query).isEmpty()) viewModel.searchOlderMessages(state.query)
         state.settled = true
     }
+    DisposableEffect(viewModel) { onDispose { viewModel.searchOlderMessages("") } }
     return state
 }
 
