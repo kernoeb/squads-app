@@ -832,7 +832,7 @@ class TeamsApiClient
             // The property may come as a JSON string or as an array, and str() reads both as text.
             val cards = optJSONObject("properties")?.str("cards").orEmpty()
             if (cards.isBlank()) return html
-            return html + CardHtml.fromCardsProperty(cards).orEmpty()
+            return CardHtml.withCard(html, CardHtml.fromCardsProperty(cards))
         }
 
         private fun parseChannelMessage(m: JSONObject): ChannelMessage? {

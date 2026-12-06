@@ -26,6 +26,24 @@ internal object CardHtml {
     /** HTML for the `cards` property of a message: a JSON array of attachments, sent as a string. */
     fun fromCardsProperty(cards: String): String? = runCatching { fromAttachments(JSONArray(cards)) }.getOrNull()
 
+    /**
+     * Joins a message and the card from its `cards` property. Apps often put only a summary of the
+     * card, or an empty attachment tag, in the message, so that text is dropped when the card repeats it.
+     */
+    fun withCard(
+        messageHtml: String,
+        cardHtml: String?,
+    ): String {
+        if (cardHtml == null) return messageHtml
+        val message = HtmlParser.parseMessage(messageHtml)
+        // An image has no text to compare, but the card does not show it, so it stays.
+        if (message.imageUrls.isNotEmpty()) return messageHtml + cardHtml
+        val text = plain(message.text)
+        return if (text.isEmpty() || plain(HtmlParser.parseMessage(cardHtml).text).contains(text)) cardHtml else messageHtml + cardHtml
+    }
+
+    private fun plain(text: String): String = text.replace(WHITESPACE, " ").trim()
+
     private fun fromAttachments(attachments: JSONArray): String? {
         val html = StringBuilder()
         attachments.objects().forEach { card(it.str("contentType"), it.optJSONObject("content"), html) }
@@ -63,34 +81,26 @@ internal object CardHtml {
         when (e.str("type")) {
             "TextBlock", "RichTextBlock" -> paragraph(inline(e), out)
             "Container" -> elements(e.optJSONArray("items"), out)
-            // Columns sit side by side, such as a label and a value, so they share one line.
-            "ColumnSet" ->
-                paragraph(
-                    e
-                        .optJSONArray("columns")
-                        ?.objects()
-                        .orEmpty()
-                        .joinInline(),
-                    out,
-                )
-            "Table" ->
-                e.optJSONArray("rows")?.objects()?.forEach { row ->
-                    paragraph(
-                        row
-                            .optJSONArray("cells")
-                            ?.objects()
-                            .orEmpty()
-                            .joinInline(),
-                        out,
-                    )
-                }
+            "ColumnSet" -> row(e.optJSONArray("columns")?.objects().orEmpty(), out)
+            "Table" -> e.optJSONArray("rows")?.objects()?.forEach { row(it.optJSONArray("cells")?.objects().orEmpty(), out) }
             "FactSet" -> facts(e.optJSONArray("facts"), "title", "value", out)
             "ActionSet" -> actions(e.optJSONArray("actions"), out)
         }
     }
 
+    // Columns sit side by side, such as a label and a value, so their text shares one line.
+    // Facts, links and tables cannot fit on that line, so they follow it.
+    private fun row(
+        holders: List<JSONObject>,
+        out: StringBuilder,
+    ) {
+        val blocks = mutableListOf<JSONObject>()
+        paragraph(holders.joinInline(blocks), out)
+        blocks.forEach { element(it, out) }
+    }
+
     // The text of a column or cell, with its text blocks on one line.
-    private fun List<JSONObject>.joinInline(): String =
+    private fun List<JSONObject>.joinInline(blocks: MutableList<JSONObject>): String =
         filter { it.isVisible() }
             .map { holder ->
                 holder
@@ -99,8 +109,16 @@ internal object CardHtml {
                     .orEmpty()
                     .filter { it.isVisible() }
                     .flatMap { if (it.str("type") == "ColumnSet") it.optJSONArray("columns")?.objects().orEmpty() else listOf(it) }
-                    .map { if (it.has("items")) listOf(it).joinInline() else inline(it) }
-                    .filter { it.isNotBlank() }
+                    .map {
+                        when {
+                            it.str("type") in BLOCK_TYPES -> {
+                                blocks += it
+                                ""
+                            }
+                            it.has("items") -> listOf(it).joinInline(blocks)
+                            else -> inline(it)
+                        }
+                    }.filter { it.isNotBlank() }
                     .joinToString(" ")
             }.filter { it.isNotBlank() }
             .joinToString(" ")
@@ -237,6 +255,8 @@ internal object CardHtml {
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
 
+    private val BLOCK_TYPES = setOf("FactSet", "ActionSet", "Table")
+    private val WHITESPACE = Regex("""\s+""")
     private const val LINK_MARK = "\uE000"
     private val SWIFT_B64 = Regex("""<Swift\s+b64="([^"]+)"""")
     private val MD_LINK = Regex("""\[([^\]]+)]\(((?:https?|mailto):[^)\s]+)\)""")

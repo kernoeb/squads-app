@@ -124,6 +124,65 @@ class CardHtmlTest {
         )
     }
 
+    private fun adaptiveCard(bodyJson: String) =
+        """[{"contentType":"application/vnd.microsoft.card.adaptive","content":{"body":[$bodyJson]}}]"""
+
+    @Test
+    fun `a fact set in a column follows the column text`() {
+        val card =
+            adaptiveCard(
+                """{"type":"ColumnSet","columns":[""" +
+                    """{"type":"Column","items":[{"type":"TextBlock","text":"Order 7"}]},""" +
+                    """{"type":"Column","items":[{"type":"TextBlock","text":"shipped"},""" +
+                    """{"type":"FactSet","facts":[{"title":"Carrier","value":"Fast Parcel"},{"title":"Boxes","value":"3"}]}]}""" +
+                    """]},{"type":"TextBlock","text":"Thanks"}""",
+            )
+        assertEquals(
+            "<p>Order 7 shipped</p><p><b>Carrier</b> Fast Parcel</p><p><b>Boxes</b> 3</p><p>Thanks</p>",
+            CardHtml.fromCardsProperty(card),
+        )
+    }
+
+    @Test
+    fun `an action set in a column becomes a link`() {
+        val card =
+            adaptiveCard(
+                """{"type":"ColumnSet","columns":[""" +
+                    """{"type":"Column","items":[{"type":"TextBlock","text":"New request"}]},""" +
+                    """{"type":"Column","items":[{"type":"ActionSet","actions":[""" +
+                    """{"type":"Action.OpenUrl","title":"Review","url":"https://example.com/req/9"}]}]}""" +
+                    """]}""",
+            )
+        assertEquals(
+            "<p>New request</p><p><a href=\"https://example.com/req/9\">Review</a></p>",
+            CardHtml.fromCardsProperty(card),
+        )
+    }
+
+    @Test
+    fun `an empty attachment placeholder gives only the card`() {
+        val card = "<p>Build <b>42</b> finished</p>"
+        assertEquals(card, CardHtml.withCard("""<attachment id="a1b2c3"></attachment>""", card))
+    }
+
+    @Test
+    fun `a summary that repeats the card first line gives only the card`() {
+        val card = CardHtml.fromCardsProperty(adaptive)!!
+        assertEquals(card, CardHtml.withCard("<p>Build  42\nfinished</p>", card))
+    }
+
+    @Test
+    fun `unrelated message text is kept before the card`() {
+        val card = CardHtml.fromCardsProperty(adaptive)!!
+        val message = "<p>Can someone look at this?</p>"
+        assertEquals(message + card, CardHtml.withCard(message, card))
+    }
+
+    @Test
+    fun `a message without a readable card is kept as is`() {
+        assertEquals("<p>Hi</p>", CardHtml.withCard("<p>Hi</p>", null))
+    }
+
     @Test
     fun `missing or broken cards give null`() {
         assertNull(CardHtml.fromMediaCard("<URIObject>no card</URIObject>"))
