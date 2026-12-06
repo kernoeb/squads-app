@@ -4,25 +4,17 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Back-left person -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27.5,40 a8.5,8.5 0 1,0 17,0 a8.5,8.5 0 1,0 -17,0Z"/>
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M21,73 Q21,55 36,55 Q51,55 51,73Z"/>
-    <!-- Back-right person -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M63.5,40 a8.5,8.5 0 1,0 17,0 a8.5,8.5 0 1,0 -17,0Z"/>
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M57,73 Q57,55 72,55 Q87,55 87,73Z"/>
-    <!-- Front-center person (larger, overlaps to unify) -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M43.5,51.5 a10.5,10.5 0 1,0 21,0 a10.5,10.5 0 1,0 -21,0Z"/>
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M36.5,84 Q36.5,67.5 54,67.5 Q71.5,67.5 71.5,84Z"/>
+    <!-- Scaled to stay inside the area every launcher mask keeps -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.92" android:scaleY="0.92">
+        <!-- Back people, with a gap cut around the front person so it also shows in themed icons -->
+        <group>
+            <clip-path android:pathData="M0,0H108V108H0Z M34.25,84a19.75,19.75 0,1 0,39.5 0a19.75,19.75 0,1 0,-39.5 0Z" />
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M27.5,40a8.5,8.5 0,1 0,17 0a8.5,8.5 0,1 0,-17 0Z M21,73A15,15 0,0 1,51 73Z M63.5,40a8.5,8.5 0,1 0,17 0a8.5,8.5 0,1 0,-17 0Z M57,73A15,15 0,0 1,87 73Z" />
+        </group>
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M43.5,51.5a10.5,10.5 0,1 0,21 0a10.5,10.5 0,1 0,-21 0Z M36.5,84A17.5,17.5 0,0 1,71.5 84Z" />
+    </group>
 </vector>
