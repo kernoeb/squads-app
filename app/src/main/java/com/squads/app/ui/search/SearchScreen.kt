@@ -1,5 +1,6 @@
 package com.squads.app.ui.search
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -48,7 +49,11 @@ import com.squads.app.viewmodel.SearchViewModel
 import com.squads.app.ui.navigation.Search as SearchRoute
 
 @Composable
-fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
+fun SearchScreen(
+    viewModel: SearchViewModel = hiltViewModel(),
+    onChatClick: (chatId: String) -> Unit = {},
+    onMailClick: (mailId: String) -> Unit = {},
+) {
     val query by viewModel.query.collectAsState()
     val results by viewModel.results.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
@@ -122,7 +127,15 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
                 contentPadding = PaddingValues(top = topPadding, bottom = BottomNavHeight + systemNavInset),
             ) {
                 items(results, key = { "${it.type}-${it.id}" }, contentType = { it.type }) { result ->
-                    SearchResultRow(result)
+                    SearchResultRow(
+                        result = result,
+                        onClick =
+                            when (result.type) {
+                                SearchResultType.CHAT -> ({ onChatClick(result.id) })
+                                SearchResultType.MAIL -> ({ onMailClick(result.id) })
+                                SearchResultType.CALENDAR -> null
+                            },
+                    )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 56.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
@@ -134,7 +147,10 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun SearchResultRow(result: SearchResult) {
+private fun SearchResultRow(
+    result: SearchResult,
+    onClick: (() -> Unit)?,
+) {
     val icon =
         when (result.type) {
             SearchResultType.CHAT -> Icons.AutoMirrored.Filled.Chat
@@ -149,7 +165,11 @@ private fun SearchResultRow(result: SearchResult) {
         }
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Icon(

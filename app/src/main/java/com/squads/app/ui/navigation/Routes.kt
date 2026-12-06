@@ -20,15 +20,23 @@ data object Teams : NavKey
 data object Search : NavKey
 
 // Detail routes (pushed onto current tab's stack)
+
+/** A detail page that the Search tab can open in its own tab. Back from it returns to Search. */
+interface SearchTarget : NavKey {
+    val fromSearch: Boolean
+}
+
 @Serializable
 data class ChatDetail(
     val chatId: String,
-) : NavKey
+    override val fromSearch: Boolean = false,
+) : SearchTarget
 
 @Serializable
 data class MailDetail(
     val mailId: String,
-) : NavKey
+    override val fromSearch: Boolean = false,
+) : SearchTarget
 
 @Serializable
 data object Profile : NavKey

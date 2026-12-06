@@ -682,9 +682,33 @@ class TeamsApiClient
         suspend fun getChatMessages(
             threadId: String,
             pageSize: Int = 200,
-        ): List<ChatMessage> {
-            if (isDemoMode) return mockRepository.getMessages(threadId)
-            val url = "${regionConfig.chatsvcBase()}/conversations/$threadId/messages?pageSize=$pageSize"
+        ): List<ChatMessage> = getChatMessagesPage(threadId, pageSize).messages
+
+        /** The newest messages of a chat, with the link to older ones. */
+        suspend fun getChatMessagesPage(
+            threadId: String,
+            pageSize: Int = 200,
+        ): ChatMessagePage {
+            if (isDemoMode) return ChatMessagePage(mockRepository.getMessages(threadId), olderPageUrl = null)
+            return fetchChatMessagesPage(threadId, "${chatMessagesUrl(threadId)}?pageSize=$pageSize")
+        }
+
+        /** The page behind [ChatMessagePage.olderPageUrl]. */
+        suspend fun getOlderChatMessages(
+            threadId: String,
+            olderPageUrl: String,
+        ): ChatMessagePage {
+            if (isDemoMode) return ChatMessagePage(emptyList(), olderPageUrl = null)
+            require(olderPageUrl.startsWith(chatMessagesUrl(threadId))) { "Older page link leaves the chat service" }
+            return fetchChatMessagesPage(threadId, olderPageUrl)
+        }
+
+        private fun chatMessagesUrl(threadId: String) = "${regionConfig.chatsvcBase()}/conversations/$threadId/messages"
+
+        private suspend fun fetchChatMessagesPage(
+            threadId: String,
+            url: String,
+        ): ChatMessagePage {
             val body = authenticatedGet(url, SCOPE_IC3)
             val myUserId =
                 try {
@@ -694,7 +718,8 @@ class TeamsApiClient
                     ""
                 }
             // Parsing a page of messages with Jsoup on the main thread makes the chat stutter.
-            return withContext(Dispatchers.Default) { parseChatMessages(body, myUserId) }
+            val messages = withContext(Dispatchers.Default) { parseChatMessages(body, myUserId) }
+            return ChatMessagePage(messages, parseOlderPageUrl(body, chatMessagesUrl(threadId)))
         }
 
         private fun parseChatMessages(

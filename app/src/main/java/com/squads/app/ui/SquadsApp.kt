@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import com.squads.app.ui.auth.LoginScreen
 import com.squads.app.ui.calendar.CalendarScreen
 import com.squads.app.ui.chats.ChatDetailScreen
 import com.squads.app.ui.chats.ChatsScreen
+import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.LocalIsOnline
 import com.squads.app.ui.components.LocalTabReselects
@@ -212,6 +214,8 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                 // A system back gesture skips onBack: stop polling when the page leaves instead.
                                 // A rotation also disposes the page, so polling starts again when it comes back.
                                 DisposableEffect(route.chatId) {
+                                    // Search and a restored page only know the chat id.
+                                    chatsViewModel.openChat(route.chatId)
                                     chatsViewModel.resumeMessagePolling(route.chatId)
                                     onDispose { chatsViewModel.stopMessagePolling(route.chatId) }
                                 }
@@ -239,8 +243,11 @@ private fun MainApp(authViewModel: AuthViewModel) {
 
                         entry<MailDetail>(
                             metadata = parentMetadata(MAIL_CONTENT_KEY) + slideInFromRight,
-                        ) {
+                        ) { route ->
                             val mailViewModel: MailViewModel = hiltViewModel()
+                            if (route.fromSearch) {
+                                LaunchedEffect(route.mailId) { mailViewModel.openMail(route.mailId) }
+                            }
                             val goBack = {
                                 navigator.goBack()
                                 mailViewModel.clearSelection()
@@ -250,7 +257,10 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                 val selectedMail by mailViewModel.selectedMail.collectAsState()
                                 val isDetailLoading by mailViewModel.isDetailLoading.collectAsState()
                                 val authToken by mailViewModel.authToken.collectAsState()
-                                if (selectedMail != null) {
+                                val openMailFailed by mailViewModel.openMailFailed.collectAsState()
+                                if (openMailFailed) {
+                                    EmptyScreen(title = "Could not open this email", subtitle = "Check your connection and try again")
+                                } else if (selectedMail != null) {
                                     MailDetailScreen(
                                         mail = selectedMail!!,
                                         onBack = goBack,
@@ -266,7 +276,16 @@ private fun MainApp(authViewModel: AuthViewModel) {
 
                         entry<CalendarRoute> { CalendarScreen() }
                         entry<TeamsRoute> { TeamsScreen() }
-                        entry<SearchRoute> { SearchScreen() }
+                        entry<SearchRoute> {
+                            SearchScreen(
+                                onChatClick = { chatId ->
+                                    navigator.openFromSearch(ChatsList, ChatDetail(chatId = chatId, fromSearch = true))
+                                },
+                                onMailClick = { mailId ->
+                                    navigator.openFromSearch(MailList, MailDetail(mailId = mailId, fromSearch = true))
+                                },
+                            )
+                        }
 
                         entry<Profile>(metadata = slideInFromRight) {
                             Surface(modifier = Modifier.fillMaxSize()) {

@@ -101,10 +101,8 @@ class SearchViewModel
                         async {
                             try {
                                 mailApi
-                                    .getMail(50)
-                                    .filter {
-                                        it.subject.lowercase().contains(q) || it.bodyPreview.lowercase().contains(q)
-                                    }.map {
+                                    .searchMail(query)
+                                    .map {
                                         SearchResult(
                                             type = SearchResultType.MAIL,
                                             title = it.subject,
