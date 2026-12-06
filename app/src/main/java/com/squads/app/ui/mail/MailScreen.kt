@@ -38,11 +38,15 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -75,6 +79,8 @@ import com.squads.app.ui.navigation.MailList
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.MailViewModel
 import okhttp3.OkHttpClient
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun MailScreen(
@@ -336,8 +342,19 @@ fun MailDetailScreen(
                     }
                 }
                 else -> {
+                    // Keyed on the mail id so every mail, or the same one reopened, starts blocked.
+                    var allowRemote by remember(mail.id) { mutableStateOf(false) }
+                    // The scan shows the bar on the first frame. The WebView report only adds it
+                    // later for a resource the scan missed.
+                    val scanFoundRemote = remember(mail.body) { hasBlockableRemoteContent(mailBodyContent(mail.body)) }
+                    var webViewBlockedRemote by remember(mail.id, mail.body) { mutableStateOf(false) }
+                    if (!allowRemote && (scanFoundRemote || webViewBlockedRemote)) {
+                        RemoteImagesBar(onShow = { allowRemote = true })
+                    }
                     MailBodyWebView(
                         html = mail.body,
+                        allowRemote = allowRemote,
+                        onRemoteBlocked = { webViewBlockedRemote = true },
                         httpClient = httpClient,
                         authToken = authToken,
                         modifier = Modifier.fillMaxSize(),
@@ -351,10 +368,17 @@ fun MailDetailScreen(
 @Composable
 private fun MailBodyWebView(
     html: String,
+    allowRemote: Boolean,
+    onRemoteBlocked: () -> Unit,
     modifier: Modifier = Modifier,
     httpClient: OkHttpClient? = null,
     authToken: String? = null,
 ) {
+    // The WebView client lives as long as the view and reads these from its own thread.
+    val remoteAllowed = remember { AtomicBoolean(allowRemote) }
+    val currentOnRemoteBlocked by rememberUpdatedState(onRemoteBlocked)
+    val currentHttpClient by rememberUpdatedState(httpClient)
+    val currentAuthToken by rememberUpdatedState(authToken)
     val textColor = MaterialTheme.colorScheme.onBackground
     val bgColor = MaterialTheme.colorScheme.background
     val linkColor = MaterialTheme.colorScheme.primary
@@ -363,20 +387,14 @@ private fun MailBodyWebView(
     val linkHex = remember(linkColor) { linkColor.toHex() }
     val bgArgb = remember(bgColor) { bgColor.toArgb() }
 
-    val bodyContent =
-        remember(html) {
-            BODY_TAG_REGEX
-                .find(html)
-                ?.groupValues
-                ?.get(1)
-                ?.trim() ?: html
-        }
+    val bodyContent = remember(html) { stripResourceHints(mailBodyContent(html)) }
 
     val styledHtml =
         remember(bodyContent, textHex, bgHex, linkHex) {
             """
             <html><head>
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <meta http-equiv="x-dns-prefetch-control" content="off">
             <style>
                 body { color: $textHex !important; background: $bgHex !important; font-family: sans-serif; font-size: 15px; line-height: 1.5; padding: 16px; padding-bottom: 64px; margin: 0; word-wrap: break-word; }
                 * { color: inherit !important; background-color: transparent !important; }
@@ -408,8 +426,10 @@ private fun MailBodyWebView(
                             view: WebView?,
                             request: WebResourceRequest?,
                         ): Boolean {
-                            val uri = request?.url ?: return true
-                            openExternalLink(ctx, uri)
+                            if (request == null) return true
+                            val uri = request.url ?: return true
+                            // Without a tap, the mail itself started it (a meta refresh, for example).
+                            if (request.hasGesture()) openExternalLink(ctx, uri)
                             return true
                         }
 
@@ -418,10 +438,19 @@ private fun MailBodyWebView(
                             request: WebResourceRequest?,
                         ): WebResourceResponse? {
                             val url = request?.url?.toString() ?: return null
-                            val client = httpClient ?: return null
-                            val token = authToken ?: return null
-                            // Only attach the Graph token to https://graph.microsoft.com (exact host).
-                            if (!isGraphImageUrl(url)) return null
+                            when (mailResourceAction(url, remoteAllowed.get())) {
+                                MailResourceAction.ALLOW -> return null
+                                MailResourceAction.BLOCK -> {
+                                    view?.post { currentOnRemoteBlocked() }
+                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                                MailResourceAction.DENY -> {
+                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                                MailResourceAction.LOAD_WITH_GRAPH_TOKEN -> Unit
+                            }
+                            val client = currentHttpClient ?: return null
+                            val token = currentAuthToken ?: return null
                             return try {
                                 val okhttpRequest =
                                     okhttp3.Request
@@ -441,13 +470,15 @@ private fun MailBodyWebView(
                             }
                         }
                     }
-                loadDataWithBaseURL(null, styledHtml, "text/html", "UTF-8", null)
+                // The first load happens in update, which always runs after factory.
             }
         },
         update = { webView ->
             webView.setBackgroundColor(bgArgb)
-            if (webView.tag != styledHtml) {
-                webView.tag = styledHtml
+            val loadKey = styledHtml to allowRemote
+            if (webView.tag != loadKey) {
+                webView.tag = loadKey
+                remoteAllowed.set(allowRemote)
                 webView.loadDataWithBaseURL(null, styledHtml, "text/html", "UTF-8", null)
             }
         },
@@ -456,9 +487,39 @@ private fun MailBodyWebView(
     )
 }
 
+@Composable
+private fun RemoteImagesBar(onShow: () -> Unit) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Images are hidden",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onShow) {
+            Text("Show images")
+        }
+    }
+    HorizontalDivider()
+}
+
 private fun Color.toHex(): String = String.format("#%06X", toArgb() and 0xFFFFFF)
 
 private val BODY_TAG_REGEX = Regex("""<body[^>]*>([\s\S]*)</body>""", RegexOption.IGNORE_CASE)
+
+// The WebView shows only what is inside <body>, so the <head> of the mail never loads.
+private fun mailBodyContent(html: String): String =
+    BODY_TAG_REGEX
+        .find(html)
+        ?.groupValues
+        ?.get(1)
+        ?.trim() ?: html
 
 // Grey chip shapes that hold the folder row's place while the folders load.
 @Composable

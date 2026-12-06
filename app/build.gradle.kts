@@ -56,18 +56,18 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Never fall back to the debug key: without the keystore, verifyReleaseSigning fails the build.
             signingConfig =
-                if (file("release.keystore").exists()) {
-                    signingConfigs.getByName("release")
-                } else {
-                    signingConfigs.getByName("debug")
-                }
+                if (file("release.keystore").exists()) signingConfigs.getByName("release") else null
         }
         // Release speed with the dev package and names, to judge performance next to Squads Dev.
         create("releaseDev") {
             initWith(getByName("release"))
             applicationIdSuffix = ".dev"
             matchingFallbacks += listOf("release")
+            // A local build to install next to Squads Dev, so the debug key is fine here.
+            signingConfig =
+                if (file("release.keystore").exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 
@@ -90,6 +90,25 @@ android {
             it.useJUnitPlatform()
         }
     }
+}
+
+// Checked when a release APK or AAB is packaged, not at configuration time:
+// debug builds, tests, lint and Gradle sync must work without the keystore.
+val verifyReleaseSigning =
+    tasks.register("verifyReleaseSigning") {
+        val keystore = file("release.keystore")
+        doLast {
+            if (!keystore.exists()) {
+                throw GradleException(
+                    "Release signing needs ${keystore.path}. Add the keystore and set KEYSTORE_PASSWORD, " +
+                        "KEY_ALIAS and KEY_PASSWORD (environment or local.properties). " +
+                        "For a local release-speed build, use assembleReleaseDev.",
+                )
+            }
+        }
+    }
+tasks.configureEach {
+    if (name == "packageRelease" || name == "signReleaseBundle") dependsOn(verifyReleaseSigning)
 }
 
 dependencies {
