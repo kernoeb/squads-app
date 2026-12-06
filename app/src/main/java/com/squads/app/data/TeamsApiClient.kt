@@ -704,7 +704,7 @@ class TeamsApiClient
             val messages = JSONObject(body).optJSONArray("messages") ?: return emptyList()
             return messages
                 .objects()
-                .filter { it.str("messagetype") in setOf("RichText/Html", "Text") }
+                .filter { it.str("messagetype") in SHOWN_MESSAGE_TYPES }
                 .mapNotNull { m ->
                     val rawHtml = m.contentHtml()
                     val parsed = HtmlParser.parseMessage(rawHtml)
@@ -823,8 +823,14 @@ class TeamsApiClient
             }
 
         // Chat service payloads spell the key "messagetype", channel and chat-list ones "messageType".
-        private fun JSONObject.contentHtml(): String =
-            HtmlParser.messageHtml(str("content"), str("messageType").ifEmpty { str("messagetype") })
+        private fun JSONObject.contentHtml(): String {
+            val type = str("messageType").ifEmpty { str("messagetype") }
+            if (type == MEDIA_CARD_TYPE) return CardHtml.fromMediaCard(str("content")).orEmpty()
+            val html = HtmlParser.messageHtml(str("content"), type)
+            // Some apps send their card in a property and only a summary, or nothing, in the content.
+            val cards = optJSONObject("properties")?.opt("cards") as? String ?: return html
+            return html + CardHtml.fromCardsProperty(cards).orEmpty()
+        }
 
         private fun parseChannelMessage(m: JSONObject): ChannelMessage? {
             val content = HtmlParser.parseMessage(m.contentHtml()).text
