@@ -398,7 +398,7 @@ class TrouterClient
                         val sender = resource.optString("imdisplayname", "")
                         _events.tryEmit(Event.Typing(chatId, sender))
                     }
-                    resourceType == "NewMessage" && messageType in setOf("RichText/Html", "Text") -> {
+                    resourceType == "NewMessage" && messageType in SHOWN_MESSAGE_TYPES -> {
                         _events.tryEmit(
                             Event.NewMessage(
                                 chatId = chatId,

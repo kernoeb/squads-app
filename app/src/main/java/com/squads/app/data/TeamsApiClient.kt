@@ -704,7 +704,7 @@ class TeamsApiClient
             val messages = JSONObject(body).optJSONArray("messages") ?: return emptyList()
             return messages
                 .objects()
-                .filter { it.str("messagetype") in setOf("RichText/Html", "Text") }
+                .filter { it.str("messagetype") in SHOWN_MESSAGE_TYPES }
                 .mapNotNull { m ->
                     val rawHtml = m.contentHtml()
                     val parsed = HtmlParser.parseMessage(rawHtml)
@@ -823,8 +823,17 @@ class TeamsApiClient
             }
 
         // Chat service payloads spell the key "messagetype", channel and chat-list ones "messageType".
-        private fun JSONObject.contentHtml(): String =
-            HtmlParser.messageHtml(str("content"), str("messageType").ifEmpty { str("messagetype") })
+        private fun JSONObject.contentHtml(): String {
+            val type = str("messageType").ifEmpty { str("messagetype") }
+            // A card we cannot read still shows its fallback text, so its thread or preview is not lost.
+            if (type == MEDIA_CARD_TYPE) CardHtml.fromMediaCard(str("content"))?.let { return it }
+            val html = HtmlParser.messageHtml(str("content"), type)
+            // Some apps send their card in a property and only a summary, or nothing, in the content.
+            // The property may come as a JSON string or as an array, and str() reads both as text.
+            val cards = optJSONObject("properties")?.str("cards").orEmpty()
+            if (cards.isBlank()) return html
+            return CardHtml.withCard(html, CardHtml.fromCardsProperty(cards))
+        }
 
         private fun parseChannelMessage(m: JSONObject): ChannelMessage? {
             val content = HtmlParser.parseMessage(m.contentHtml()).text
