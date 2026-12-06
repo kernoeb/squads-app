@@ -251,8 +251,8 @@ fun MessageRow(
                 ).padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = if (isFirstInGroup) 10.dp else 1.dp,
-                    bottom = 1.dp,
+                    top = messageRowTopPadding(isFirstInGroup),
+                    bottom = MESSAGE_ROW_BOTTOM_PADDING,
                 ),
     ) {
         Box(modifier = Modifier.width(40.dp)) {
@@ -438,3 +438,7 @@ private fun ImageSkeleton(modifier: Modifier) {
     val color = MaterialTheme.colorScheme.surfaceContainerHigh
     Box(modifier.graphicsLayer { alpha = pulse }.background(color))
 }
+
+internal val MESSAGE_ROW_BOTTOM_PADDING = 1.dp
+
+internal fun messageRowTopPadding(isFirstInGroup: Boolean) = if (isFirstInGroup) 10.dp else 1.dp

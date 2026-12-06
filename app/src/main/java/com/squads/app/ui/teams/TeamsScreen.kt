@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,9 +25,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,14 +44,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,6 +80,7 @@ import com.squads.app.ui.components.ListSkeleton
 import com.squads.app.ui.components.ReactionChip
 import com.squads.app.ui.components.ScreenHeader
 import com.squads.app.ui.components.ScrollToTopOnTabReselect
+import com.squads.app.ui.components.animateScrollToCenter
 import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.TeamsViewModel
@@ -98,9 +110,17 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
     val team = selectedTeam
     when {
         selectedChannelName != null -> {
+            val channelKey = selectedChannelName.orEmpty()
+            val search = rememberChannelSearch(channelKey, channelMessages)
+            val expandedThreads = remember(channelKey) { mutableStateListOf<String>() }
+            // A match in a reply is only visible once its thread is open.
+            LaunchedEffect(search.currentMatch) {
+                val match = search.currentMatch ?: return@LaunchedEffect
+                if (match.isReply && match.threadId !in expandedThreads) expandedThreads += match.threadId
+            }
             // Opens on the newest messages, so older ones almost always sit under the bar: the glass stays on.
             GlassHeaderScaffold(
-                header = { BackBar("# $selectedChannelName", onBack = { viewModel.goBack() }) },
+                header = { BackBar("# $selectedChannelName", onBack = { viewModel.goBack() }, search = search) },
                 scrolled = true,
                 style = CupertinoMaterials.thick(),
             ) { padding ->
@@ -112,6 +132,8 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
                         ChannelMessagesView(
                             messages = channelMessages,
                             topPadding = padding.calculateTopPadding(),
+                            expandedThreads = expandedThreads,
+                            search = search,
                         )
                     channelFailed ->
                         EmptyScreen(
@@ -151,18 +173,42 @@ fun TeamsScreen(viewModel: TeamsViewModel = hiltViewModel()) {
     }
 }
 
-/** A back arrow and a title, drawn transparent so the glass header shows through. */
+/**
+ * A back arrow and a title, drawn transparent so the glass header shows through.
+ * With [search], a search button opens a search field in place of the title.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BackBar(
     title: String,
     onBack: () -> Unit,
+    search: ChannelSearchState? = null,
 ) {
+    val searching = search?.isOpen == true
     TopAppBar(
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = {
+            if (searching) {
+                ChannelSearchField(search)
+            } else {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
         navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            IconButton(onClick = if (searching) search::close else onBack) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = if (searching) "Close search" else "Back",
+                )
+            }
+        },
+        actions = {
+            if (search == null) return@TopAppBar
+            if (searching) {
+                ChannelSearchActions(search)
+            } else {
+                IconButton(onClick = search::open) {
+                    Icon(Icons.Default.Search, contentDescription = "Search in channel")
+                }
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
@@ -275,50 +321,78 @@ private fun ChannelsListView(
 private fun ChannelMessagesView(
     messages: List<ChannelMessage>,
     topPadding: Dp,
+    expandedThreads: SnapshotStateList<String>,
+    search: ChannelSearchState,
 ) {
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listState = rememberLazyListState()
+    val currentMessages by rememberUpdatedState(messages)
+    // A thread taller than the screen shows its start, so a match lower in it can still be off screen.
+    var revealId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(search.currentMatch) {
+        val match = search.currentMatch ?: return@LaunchedEffect
+        val index = currentMessages.indexOfFirst { it.id == match.threadId }
+        if (index >= 0) listState.animateScrollToCenter(index)
+        revealId = match.messageId
+    }
+
+    val matchHighlight = MaterialTheme.colorScheme.primaryContainer
+    val surface = MaterialTheme.colorScheme.surface
+    val matchIds = remember(search.matches) { search.matches.mapTo(HashSet()) { it.messageId } }
+    val currentId = search.currentMatch?.messageId
+
+    fun highlightOf(id: String): Color? =
+        when (id) {
+            currentId -> matchHighlight
+            in matchIds -> matchHighlight.copy(alpha = 0.35f).compositeOver(surface)
+            else -> null
+        }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         reverseLayout = true,
         verticalArrangement = Arrangement.spacedBy(4.dp),
         contentPadding = PaddingValues(top = topPadding + 8.dp, bottom = BottomNavHeight + systemNavInset + 16.dp),
     ) {
         items(messages, key = { it.id }, contentType = { "channelMessage" }) { msg ->
-            var repliesExpanded by remember { mutableStateOf(false) }
+            val repliesExpanded = msg.id in expandedThreads
+            val rootRequester = rememberRevealRequester(revealId == msg.id) { revealId = null }
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                colors = CardDefaults.cardColors(containerColor = highlightOf(msg.id) ?: surface),
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    if (msg.subject.isNotEmpty()) {
-                        Text(
-                            msg.subject,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
+                    Column(modifier = Modifier.bringIntoViewRequester(rootRequester)) {
+                        if (msg.subject.isNotEmpty()) {
+                            Text(
+                                msg.subject,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(
-                            name = msg.senderName,
-                            size = 32.dp,
-                            isBot = msg.isBot,
-                            photoUrl = msg.senderPhotoUrl ?: graphProfilePhotoUrl(msg.senderObjectId),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(msg.senderName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            msg.timestamp.toRelativeTime(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(
+                                name = msg.senderName,
+                                size = 32.dp,
+                                isBot = msg.isBot,
+                                photoUrl = msg.senderPhotoUrl ?: graphProfilePhotoUrl(msg.senderObjectId),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(msg.senderName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                msg.timestamp.toRelativeTime(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(msg.content, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(msg.content, style = MaterialTheme.typography.bodyMedium)
 
                     if (msg.reactions.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
@@ -332,7 +406,7 @@ private fun ChannelMessagesView(
                         Row(
                             modifier =
                                 Modifier
-                                    .clickable { repliesExpanded = !repliesExpanded }
+                                    .clickable { if (repliesExpanded) expandedThreads -= msg.id else expandedThreads += msg.id }
                                     .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -366,7 +440,12 @@ private fun ChannelMessagesView(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 )
                                 msg.replies.forEach { reply ->
-                                    ReplyRow(reply)
+                                    ReplyRow(
+                                        reply,
+                                        highlight = highlightOf(reply.id),
+                                        reveal = revealId == reply.id,
+                                        onRevealed = { revealId = null },
+                                    )
                                     Spacer(Modifier.height(8.dp))
                                 }
                             }
@@ -381,8 +460,27 @@ private fun ChannelMessagesView(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReplyRow(reply: ChannelMessage) {
-    Row(modifier = Modifier.padding(start = 8.dp)) {
+private fun ReplyRow(
+    reply: ChannelMessage,
+    highlight: Color? = null,
+    reveal: Boolean = false,
+    onRevealed: () -> Unit = {},
+) {
+    val requester = rememberRevealRequester(reveal, onRevealed)
+    val tint =
+        if (highlight != null) {
+            Modifier.clip(RoundedCornerShape(8.dp)).background(highlight)
+        } else {
+            Modifier
+        }
+    Row(
+        modifier =
+            Modifier
+                .bringIntoViewRequester(requester)
+                .fillMaxWidth()
+                .then(tint)
+                .padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
+    ) {
         Avatar(
             name = reply.senderName,
             size = 24.dp,
@@ -409,4 +507,21 @@ private fun ReplyRow(reply: ChannelMessage) {
             }
         }
     }
+}
+
+// Scrolls the requester's content into view once each time [reveal] turns true.
+@Composable
+private fun rememberRevealRequester(
+    reveal: Boolean,
+    onRevealed: () -> Unit,
+): BringIntoViewRequester {
+    val requester = remember { BringIntoViewRequester() }
+    val done by rememberUpdatedState(onRevealed)
+    LaunchedEffect(reveal) {
+        if (reveal) {
+            requester.bringIntoView()
+            done()
+        }
+    }
+    return requester
 }

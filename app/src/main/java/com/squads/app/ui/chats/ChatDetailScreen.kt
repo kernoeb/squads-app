@@ -10,7 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,11 +60,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +83,7 @@ import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassBackdrop
+import com.squads.app.ui.components.animateScrollToCenter
 import com.squads.app.ui.components.animateScrollToStart
 import com.squads.app.viewmodel.ChatsViewModel
 import dev.chrisbanes.haze.HazeInput
@@ -86,18 +91,23 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Duration
 
 private const val MESSAGE_GROUP_GAP_MINUTES = 5L
+private const val JUMP_HIGHLIGHT_MS = 3_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatDetailScreen(
     viewModel: ChatsViewModel,
     onBack: () -> Unit,
+    jumpToFoundMessage: Boolean = false,
 ) {
     val chat by viewModel.selectedChat.collectAsState()
     val messages by viewModel.messages.collectAsState()
@@ -153,7 +163,36 @@ fun ChatDetailScreen(
     val currentItemIndexes by rememberUpdatedState(itemIndexes)
     LaunchedEffect(search.currentMatchId, entered) {
         val index = search.currentMatchId?.let { currentItemIndexes[it] } ?: return@LaunchedEffect
-        if (entered) listState.animateScrollToItem(index)
+        if (entered) listState.animateScrollToCenter(index)
+    }
+
+    // A message opened from the Search tab: scroll to it once its page is loaded, then tint it for a moment.
+    val foundMessageId by viewModel.foundMessageId.collectAsState()
+    var jumpPending by rememberSaveable { mutableStateOf(jumpToFoundMessage) }
+    var jumpHighlightId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(search.isOpen) { if (search.isOpen) jumpPending = false }
+    // Once the user scrolls, a message that is found late must not pull the list away.
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions
+            .filterIsInstance<DragInteraction.Start>()
+            .first()
+        jumpPending = false
+    }
+    // Waits for the server page: it replaces the cached page, and the message may not be in it.
+    LaunchedEffect(jumpPending, foundMessageId, entered, itemIndexes, messagesLoading) {
+        if (!jumpPending) return@LaunchedEffect
+        val id = foundMessageId ?: return@LaunchedEffect
+        val index = itemIndexes[id] ?: return@LaunchedEffect
+        if (!entered || messagesLoading) return@LaunchedEffect
+        listState.animateScrollToCenter(index)
+        jumpHighlightId = id
+        jumpPending = false
+    }
+    LaunchedEffect(jumpHighlightId) {
+        if (jumpHighlightId != null) {
+            delay(JUMP_HIGHLIGHT_MS)
+            jumpHighlightId = null
+        }
     }
 
     Scaffold(
@@ -309,14 +348,14 @@ fun ChatDetailScreen(
                                     item(key = msg.id, contentType = "message") {
                                         val highlight =
                                             when (msg.id) {
-                                                search.currentMatchId -> matchHighlight
+                                                search.currentMatchId, jumpHighlightId -> matchHighlight
                                                 in search.matchIds -> matchHighlight.copy(alpha = 0.35f)
                                                 else -> null
                                             }
                                         Box(
                                             modifier =
                                                 if (highlight != null) {
-                                                    Modifier.clip(RoundedCornerShape(12.dp)).background(highlight)
+                                                    Modifier.matchTint(highlight, isFirstInGroup)
                                                 } else {
                                                     Modifier
                                                 },
@@ -492,3 +531,21 @@ private fun MessageInput(
         }
     }
 }
+
+// The row has more space above than below, so the tint is drawn with the same margin on both
+// sides of the content. Drawing it, instead of padding the row, keeps the list from moving.
+private fun Modifier.matchTint(
+    color: Color,
+    isFirstInGroup: Boolean,
+) = drawBehind {
+    val top = (messageRowTopPadding(isFirstInGroup) - MATCH_TINT_MARGIN).toPx()
+    val bottom = size.height + (MATCH_TINT_MARGIN - MESSAGE_ROW_BOTTOM_PADDING).toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(0f, top),
+        size = Size(size.width, bottom - top),
+        cornerRadius = CornerRadius(12.dp.toPx()),
+    )
+}
+
+private val MATCH_TINT_MARGIN = 6.dp

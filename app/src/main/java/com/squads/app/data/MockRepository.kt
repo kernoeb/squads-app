@@ -728,6 +728,31 @@ class MockRepository
 
         // ─── Search ─────────────────────────────────────────────────
 
+        // Marks the match like the search service does, so demo results take the same parsing path.
+        fun searchMessages(query: String): List<MessageSearchHit> {
+            val needle = query.trim()
+            if (needle.isEmpty()) return emptyList()
+            return getChats()
+                .flatMap { chat -> getMessages(chat.id).map { chat to it } }
+                // Most demo chats share the same two messages: show each of them once.
+                .distinctBy { (_, msg) -> msg.id }
+                .filter { (_, msg) -> msg.content.contains(needle, ignoreCase = true) }
+                .sortedByDescending { (_, msg) -> msg.timestamp }
+                .map { (chat, msg) ->
+                    val at = msg.content.indexOf(needle, ignoreCase = true)
+                    val marked =
+                        msg.content.substring(0, at) + "<c0>" + msg.content.substring(at, at + needle.length) + "</c0>" +
+                            msg.content.substring(at + needle.length)
+                    MessageSearchHit(
+                        chatId = chat.id,
+                        messageId = msg.id,
+                        sentAtMillis = msg.timestamp.toEpochMillis(),
+                        senderName = msg.senderName,
+                        snippet = parseHitSummary(marked),
+                    )
+                }
+        }
+
         fun search(query: String): List<SearchResult> {
             if (query.isBlank()) return emptyList()
             val q = query.lowercase()

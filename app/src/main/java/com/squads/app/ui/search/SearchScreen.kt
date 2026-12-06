@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
@@ -34,12 +35,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.squads.app.data.SearchResult
 import com.squads.app.data.SearchResultType
+import com.squads.app.data.toRelativeTime
 import com.squads.app.ui.components.GlassHeaderScaffold
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.ScreenHeader
@@ -52,6 +57,7 @@ import com.squads.app.ui.navigation.Search as SearchRoute
 fun SearchScreen(
     viewModel: SearchViewModel = hiltViewModel(),
     onChatClick: (chatId: String) -> Unit = {},
+    onMessageClick: (chatId: String, messageId: String?, sentAt: Long?) -> Unit = { _, _, _ -> },
     onMailClick: (mailId: String) -> Unit = {},
 ) {
     val query by viewModel.query.collectAsState()
@@ -71,7 +77,7 @@ fun SearchScreen(
                 value = query,
                 onValueChange = { viewModel.search(it) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                placeholder = { Text("Search chats, mail, calendar...") },
+                placeholder = { Text("Search chats, messages and mail") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 shape = MaterialTheme.shapes.large,
                 colors =
@@ -126,25 +132,68 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = topPadding, bottom = BottomNavHeight + systemNavInset),
             ) {
-                items(results, key = { "${it.type}-${it.id}" }, contentType = { it.type }) { result ->
-                    SearchResultRow(
-                        result = result,
-                        onClick =
-                            when (result.type) {
-                                SearchResultType.CHAT -> ({ onChatClick(result.id) })
-                                SearchResultType.MAIL -> ({ onMailClick(result.id) })
-                                SearchResultType.CALENDAR -> null
-                            },
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
+                results.groupBy { it.type }.forEach { (type, section) ->
+                    item(key = "header-$type", contentType = "header") { SectionHeader(sectionTitle(type)) }
+                    items(section, key = { "${it.type}-${it.chatId}-${it.id}-${it.sentAtMillis}" }, contentType = { it.type }) { result ->
+                        SearchResultRow(
+                            result = result,
+                            onClick =
+                                when (result.type) {
+                                    SearchResultType.CHAT -> ({ onChatClick(result.id) })
+                                    SearchResultType.MESSAGE -> (
+                                        {
+                                            onMessageClick(
+                                                result.chatId,
+                                                result.id.ifEmpty { null },
+                                                result.sentAtMillis,
+                                            )
+                                        }
+                                    )
+                                    SearchResultType.MAIL -> ({ onMailClick(result.id) })
+                                    SearchResultType.CALENDAR -> null
+                                },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 56.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+private fun sectionTitle(type: SearchResultType): String =
+    when (type) {
+        SearchResultType.CHAT -> "Chats"
+        SearchResultType.MESSAGE -> "Messages"
+        SearchResultType.MAIL -> "Mail"
+        SearchResultType.CALENDAR -> "Events"
+    }
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+// The words that matched in bold, the rest as plain text.
+private fun highlighted(
+    text: String,
+    ranges: List<IntRange>,
+): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        ranges
+            .filter { it.first >= 0 && it.last < text.length }
+            .forEach { addStyle(SpanStyle(fontWeight = FontWeight.Bold), it.first, it.last + 1) }
+    }
 
 @Composable
 private fun SearchResultRow(
@@ -154,15 +203,19 @@ private fun SearchResultRow(
     val icon =
         when (result.type) {
             SearchResultType.CHAT -> Icons.AutoMirrored.Filled.Chat
+            SearchResultType.MESSAGE -> Icons.Default.ChatBubbleOutline
             SearchResultType.MAIL -> Icons.Default.Email
             SearchResultType.CALENDAR -> Icons.Default.CalendarMonth
         }
     val typeLabel =
         when (result.type) {
             SearchResultType.CHAT -> "Chat"
+            SearchResultType.MESSAGE -> "Message"
             SearchResultType.MAIL -> "Mail"
             SearchResultType.CALENDAR -> "Event"
         }
+    // A message shows when it was sent: the section header already says what it is.
+    val label = result.timestamp?.toRelativeTime() ?: typeLabel
 
     Row(
         modifier =
@@ -191,7 +244,7 @@ private fun SearchResultRow(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    typeLabel,
+                    label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -203,11 +256,12 @@ private fun SearchResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val isMessage = result.type == SearchResultType.MESSAGE
             Text(
-                result.preview,
+                highlighted(result.preview, result.previewHighlights),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isMessage) 0.9f else 0.7f),
+                maxLines = if (isMessage) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

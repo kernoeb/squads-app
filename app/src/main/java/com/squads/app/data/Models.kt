@@ -173,9 +173,15 @@ data class SearchResult(
     val subtitle: String,
     val preview: String,
     val id: String,
+    // For a message: the chat it belongs to, when it was sent, and the matched words in the preview.
+    // Its id may be empty: the message is then found by [sentAtMillis].
+    val chatId: String = "",
+    val timestamp: LocalDateTime? = null,
+    val sentAtMillis: Long? = null,
+    val previewHighlights: List<IntRange> = emptyList(),
 )
 
-enum class SearchResultType { CHAT, MAIL, CALENDAR }
+enum class SearchResultType { CHAT, MESSAGE, MAIL, CALENDAR }
 
 // ─── Helpers ────────────────────────────────────────────────────
 
