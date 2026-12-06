@@ -79,6 +79,7 @@ import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassBackdrop
+import com.squads.app.ui.components.animateScrollToStart
 import com.squads.app.viewmodel.ChatsViewModel
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -359,7 +360,7 @@ fun ChatDetailScreen(
                                 exit = fadeOut() + scaleOut(),
                             ) {
                                 SmallFloatingActionButton(
-                                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                                    onClick = { scope.launch { listState.animateScrollToStart() } },
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     elevation =
                                         FloatingActionButtonDefaults.elevation(
