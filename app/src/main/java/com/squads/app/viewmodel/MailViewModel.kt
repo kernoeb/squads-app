@@ -64,10 +64,14 @@ class MailViewModel
         private val _authToken = MutableStateFlow<String?>(null)
         val authToken: StateFlow<String?> = _authToken
 
+        private val _openMailFailed = MutableStateFlow(false)
+        val openMailFailed: StateFlow<Boolean> = _openMailFailed
+
         private val _error = MutableStateFlow<String?>(null)
         val error: StateFlow<String?> = _error
 
         private var lastLoadTime = 0L
+        private var openingMailId: String? = null
         private val refreshes = LatestLoad(viewModelScope, _isLoading)
         private val folderLoads = LatestLoad(viewModelScope, _foldersLoading)
 
@@ -142,6 +146,7 @@ class MailViewModel
         }
 
         fun selectMail(mail: MailMessage) {
+            openingMailId = null
             _selectedMail.value = mail
             _isDetailLoading.value = true
             viewModelScope.launch {
@@ -167,7 +172,48 @@ class MailViewModel
             }
         }
 
+        /** Opens a mail known only by its id, for example from a search result. */
+        fun openMail(mailId: String) {
+            if (_selectedMail.value?.id == mailId || openingMailId == mailId) return
+            openingMailId = mailId
+            _openMailFailed.value = false
+            _selectedMail.value = null
+            _isDetailLoading.value = true
+            viewModelScope.launch {
+                try {
+                    coroutineScope {
+                        val detailDeferred = async { mailApi.getMailDetail(mailId) }
+                        val tokenDeferred =
+                            async {
+                                try {
+                                    mailApi.getGraphToken()
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
+                        val detail = detailDeferred.await()
+                        val token = tokenDeferred.await()
+                        if (openingMailId != mailId) return@coroutineScope
+                        _selectedMail.value = detail
+                        _authToken.value = token
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("MailViewModel", "Failed to open mail", e)
+                    if (openingMailId == mailId) _openMailFailed.value = true
+                } finally {
+                    if (openingMailId == mailId) {
+                        openingMailId = null
+                        _isDetailLoading.value = false
+                    }
+                }
+            }
+        }
+
         fun clearSelection() {
+            openingMailId = null
+            _openMailFailed.value = false
             _selectedMail.value = null
             _authToken.value = null
         }

@@ -1,5 +1,6 @@
 package com.squads.app.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import javax.inject.Inject
@@ -38,6 +39,17 @@ class MailApi
             val url = "$base?\$top=$limit&\$orderby=receivedDateTime desc"
             val arr = JSONObject(api.graphGet(url)).optJSONArray("value") ?: return emptyList()
             return arr.objects().map { parseMailMessage(it, folderId ?: "") }
+        }
+
+        /** Searches every folder on the server. Graph sorts the results by date sent, newest first. */
+        suspend fun searchMail(
+            query: String,
+            limit: Int = 25,
+        ): List<MailMessage> {
+            if (api.isDemoMode) return api.mockRepository.searchMail(query)
+            val url = mailSearchUrl(query, limit) ?: return emptyList()
+            val arr = JSONObject(api.graphGet(url)).optJSONArray("value") ?: return emptyList()
+            return arr.objects().map { parseMailMessage(it) }
         }
 
         suspend fun getMailDetail(messageId: String): MailMessage {
@@ -102,5 +114,26 @@ class MailApi
 
         companion object {
             private val CID_REGEX = Regex("""cid:([^"'\s)]+)""")
+            private val SEARCH_SPECIAL = Regex("""["\\]""")
+            private const val SEARCH_FIELDS =
+                "id,subject,bodyPreview,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,importance,parentFolderId"
+
+            // Null when nothing is left to search. Quotes and backslashes are dropped:
+            // the whole term sits inside one pair of quotes.
+            internal fun mailSearchUrl(
+                query: String,
+                limit: Int,
+            ): String? {
+                val term = query.replace(SEARCH_SPECIAL, " ").trim()
+                if (term.isEmpty()) return null
+                return "https://graph.microsoft.com/v1.0/me/messages"
+                    .toHttpUrl()
+                    .newBuilder()
+                    .addQueryParameter("\$search", "\"$term\"")
+                    .addQueryParameter("\$top", limit.toString())
+                    .addQueryParameter("\$select", SEARCH_FIELDS)
+                    .build()
+                    .toString()
+            }
         }
     }

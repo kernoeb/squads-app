@@ -68,7 +68,13 @@ class NavigationState(
                 )
             }
 
-        return decoratedEntries[topLevelRoute] ?: emptyList()
+        val current = decoratedEntries[topLevelRoute] ?: emptyList()
+        // Show a page opened from Search above the Search page, so Back slides back to it.
+        val top = backStacks[topLevelRoute]?.lastOrNull()
+        if (top is SearchTarget && top.fromSearch && topLevelRoute != Search && current.isNotEmpty()) {
+            return decoratedEntries[Search].orEmpty() + current.last()
+        }
+        return current
     }
 }
 
@@ -83,6 +89,20 @@ class Navigator(
         }
     }
 
+    /**
+     * Opens [route] in [tab], so it uses that tab's view models, on top of the tab's first page.
+     * Other pages open in that tab are closed: the tab's view model holds one selection at a time.
+     */
+    fun openFromSearch(
+        tab: NavKey,
+        route: SearchTarget,
+    ) {
+        val stack = state.backStacks[tab] ?: error("Stack for $tab not found")
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        stack.add(route)
+        state.topLevelRoute = tab
+    }
+
     fun goBack() {
         val currentStack =
             state.backStacks[state.topLevelRoute]
@@ -93,6 +113,7 @@ class Navigator(
             state.topLevelRoute = state.startRoute
         } else {
             currentStack.removeLastOrNull()
+            if (currentRoute is SearchTarget && currentRoute.fromSearch) state.topLevelRoute = Search
         }
     }
 }

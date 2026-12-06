@@ -359,6 +359,13 @@ class MockRepository
                 allMail
             }
 
+        fun searchMail(query: String): List<MailMessage> =
+            allMail.filter {
+                it.subject.contains(query, ignoreCase = true) ||
+                    it.bodyPreview.contains(query, ignoreCase = true) ||
+                    it.fromName.contains(query, ignoreCase = true)
+            }
+
         fun getMailDetail(messageId: String): MailMessage {
             val mail = allMail.first { it.id == messageId }
             val body = MAIL_BODIES[messageId] ?: defaultMailBody(mail)

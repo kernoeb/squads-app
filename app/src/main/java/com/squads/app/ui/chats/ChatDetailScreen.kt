@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -57,9 +59,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -109,8 +113,13 @@ fun ChatDetailScreen(
         derivedStateOf { listState.firstVisibleItemIndex > 3 }
     }
 
+    val reversedMessages = remember(messages) { messages.reversed() }
+    val itemIndexes = remember(reversedMessages) { messageItemIndexes(reversedMessages) }
+    val search = rememberChatSearch(viewModel, messages)
+
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty() && listState.firstVisibleItemIndex <= 3) {
+        // While searching, the list stays on the match: older pages arrive at the top.
+        if (!search.isOpen && messages.isNotEmpty() && listState.firstVisibleItemIndex <= 3) {
             listState.animateScrollToItem(0)
         }
     }
@@ -121,6 +130,12 @@ fun ChatDetailScreen(
     val entered by remember { derivedStateOf { navTransition.currentState == EnterExitState.Visible } }
 
     val currentChat = chat
+
+    val currentItemIndexes by rememberUpdatedState(itemIndexes)
+    LaunchedEffect(search.currentMatchId, entered) {
+        val index = search.currentMatchId?.let { currentItemIndexes[it] } ?: return@LaunchedEffect
+        if (entered) listState.animateScrollToItem(index)
+    }
 
     Scaffold(
         topBar = {
@@ -140,7 +155,9 @@ fun ChatDetailScreen(
                             scrolledContainerColor = Color.Transparent,
                         ),
                     title = {
-                        if (currentChat != null) {
+                        if (search.isOpen) {
+                            ChatSearchField(search)
+                        } else if (currentChat != null) {
                             val isNotes = currentChat.id == NOTES_CHAT_ID
                             // Notes is your own chat: your presence there is noise, and two sources disagree on it.
                             val memberPresence =
@@ -195,8 +212,20 @@ fun ChatDetailScreen(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        IconButton(onClick = if (search.isOpen) search::close else onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (search.isOpen) "Close search" else "Back",
+                            )
+                        }
+                    },
+                    actions = {
+                        if (search.isOpen) {
+                            ChatSearchActions(search)
+                        } else {
+                            IconButton(onClick = search::open) {
+                                Icon(Icons.Default.Search, contentDescription = "Search in chat")
+                            }
                         }
                     },
                 )
@@ -222,7 +251,7 @@ fun ChatDetailScreen(
             } else {
                 Box(modifier = Modifier.weight(1f)) {
                     if (showMessages) {
-                        val reversedMessages = remember(messages) { messages.reversed() }
+                        val matchHighlight = MaterialTheme.colorScheme.primaryContainer
 
                         // Fade the messages in: appearing at once, they changed the glass bar's tone in one step.
                         val listAlpha = remember { Animatable(0f) }
@@ -259,13 +288,28 @@ fun ChatDetailScreen(
                                         prevMsg == null || !sameSender || prevMsgDate != msgDate || tooFarApart
 
                                     item(key = msg.id, contentType = "message") {
-                                        SwipeToReply(onReply = { replyingTo = msg }) {
-                                            MessageRow(
-                                                msg = msg,
-                                                senderPhotoUrl = graphProfilePhotoUrl(msg.senderObjectId),
-                                                isFirstInGroup = isFirstInGroup,
-                                                onImageClick = { url -> fullscreenImageUrl = url },
-                                            )
+                                        val highlight =
+                                            when (msg.id) {
+                                                search.currentMatchId -> matchHighlight
+                                                in search.matchIds -> matchHighlight.copy(alpha = 0.35f)
+                                                else -> null
+                                            }
+                                        Box(
+                                            modifier =
+                                                if (highlight != null) {
+                                                    Modifier.clip(RoundedCornerShape(12.dp)).background(highlight)
+                                                } else {
+                                                    Modifier
+                                                },
+                                        ) {
+                                            SwipeToReply(onReply = { replyingTo = msg }) {
+                                                MessageRow(
+                                                    msg = msg,
+                                                    senderPhotoUrl = graphProfilePhotoUrl(msg.senderObjectId),
+                                                    isFirstInGroup = isFirstInGroup,
+                                                    onImageClick = { url -> fullscreenImageUrl = url },
+                                                )
+                                            }
                                         }
                                     }
 
