@@ -420,7 +420,7 @@ class HtmlParserTest {
 
     @Test
     fun `parseContentBlocks reads the image size from its style`() {
-        val html = """<p><img style="max-width: 100%; width: 300px; height:150px" src="https://x.com/a.png"></p>"""
+        val html = """<p><img style="max-width: 100%; width: 300px; height:150.5px" src="https://x.com/a.png"></p>"""
         assertEquals(listOf(ContentBlock.Image("https://x.com/a.png", 300, 150)), HtmlParser.parseContentBlocks(html))
     }
 

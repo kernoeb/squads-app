@@ -25,8 +25,8 @@ private val EXCESS_NEWLINES = Regex("\n{3,}")
 private val KEPT_SPACE = Regex("(?<= ) |^ ")
 private val LINE_END = Regex("\r?\n")
 private val HTML_TAG = Regex("<[a-zA-Z/!]")
-private val STYLE_WIDTH = Regex("(?<![-\\w])width\\s*:\\s*([0-9]+)\\s*px", RegexOption.IGNORE_CASE)
-private val STYLE_HEIGHT = Regex("(?<![-\\w])height\\s*:\\s*([0-9]+)\\s*px", RegexOption.IGNORE_CASE)
+private val STYLE_WIDTH = Regex("(?<![-\\w])width\\s*:\\s*([0-9]+)(?:\\.[0-9]+)?\\s*px", RegexOption.IGNORE_CASE)
+private val STYLE_HEIGHT = Regex("(?<![-\\w])height\\s*:\\s*([0-9]+)(?:\\.[0-9]+)?\\s*px", RegexOption.IGNORE_CASE)
 private val FONT_SIZE = Regex("font-size\\s*:\\s*([0-9.]+)\\s*(px|pt)", RegexOption.IGNORE_CASE)
 
 // Only entities closed by ';'. Without it, "?a=1&times=2" in a URL would become "?a=1×=2".
