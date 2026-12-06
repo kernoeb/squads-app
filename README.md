@@ -1,5 +1,13 @@
 # Squads
 
+<p align="center">
+  <a href="https://github.com/kernoeb/squads-app/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kernoeb/squads-app?label=release&color=6750A4"></a>
+  <a href="https://github.com/kernoeb/squads-app/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/kernoeb/squads-app/total?color=6750A4"></a>
+  <a href="https://github.com/kernoeb/squads-app/actions/workflows/release.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/kernoeb/squads-app/release.yml?label=build"></a>
+  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/kernoeb/squads-app"></a>
+</p>
+
 A native Android client for Microsoft Teams & Outlook — built with Jetpack Compose and Material 3 Expressive.
 
 Squads lets you access your chats, emails, calendar, and teams through a clean, fast, alternative interface. It authenticates via Microsoft's device code OAuth flow and talks directly to the Graph API and Teams APIs.
@@ -17,7 +25,7 @@ Squads lets you access your chats, emails, calendar, and teams through a clean, 
 
 - **Chats** — real-time conversations via Trouter push notifications, inline images, reactions, swipe-to-reply with blockquotes, profile photos, cards posted by apps, and the full history as you scroll up
 - **Mail** — folder navigation, importance badges, attachment indicators, read/unread state, and rich HTML detail view with dark mode
-- **Calendar** — today/week toggle with color-coded response status, event details, attendees, and online meeting links
+- **Calendar** — today/week toggle with color-coded response status, event details, attendees, and online meeting links, plus an optional sync of your meetings to the Android calendar so other calendar apps, widgets and watches can show them
 - **Teams** — browse teams, channels, and threaded messages with subjects, expandable replies, reactions, and search inside a channel
 - **Search** — find chats, message text across all chats, and mail in the whole mailbox; tap a result to open it, or search inside a single chat
 - **Demo mode** — explore the app with realistic sample data, no account needed
@@ -28,7 +36,13 @@ Squads lets you access your chats, emails, calendar, and teams through a clean, 
 - A Microsoft work/school account (organization accounts only)
 - [just](https://github.com/casey/just) command runner (optional, for dev commands)
 
-## Getting started
+## Install
+
+<a href="https://github.com/kernoeb/squads-app/releases/latest/download/app-release.apk"><img alt="Download APK" src="https://img.shields.io/badge/Download-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
+
+Download `app-release.apk` from the [latest release](https://github.com/kernoeb/squads-app/releases/latest) and open it on your phone. Each new version installs over the previous one and keeps your login.
+
+## Build from source
 
 ```bash
 # Clone
@@ -56,17 +70,21 @@ just build        # build debug APK
 just release      # build release APK
 just install-release-dev  # install a release-speed build as Squads Dev
 just run          # build + install + launch
+just devices      # show connected devices
 just lint         # run lint checks
 just ktlint       # check code style
 just format       # auto-format code
 just test         # run unit tests
 just test-device  # run instrumented tests
 just maestro      # run Maestro UI tests
+just maestro-one search  # run one Maestro flow
 just logcat       # filtered logcat output
+just kill         # stop the app on the device
 just restart      # kill + relaunch
+just apk-size     # build and print the APK size
 just clean        # clean build artifacts
 just deps         # show project dependencies
-just ship 0.3.0   # bump version, tag, and push
+just ship 0.9.0   # bump version, tag, and push
 ```
 
 ## Tech stack
@@ -79,9 +97,10 @@ just ship 0.3.0   # bump version, tag, and push
 | Networking | OkHttp 5 |
 | Images | Coil 3 |
 | Persistence | Room |
+| Background work | WorkManager (calendar sync) |
 | DI | Hilt |
 | Auth | Microsoft OAuth device code flow |
-| API | Microsoft Graph, Teams Chat Service, Trouter |
+| API | Microsoft Graph, Teams Chat Service, Teams search service, Trouter |
 | HTML | Jsoup |
 | Effects | Haze (glass headers and nav bar) |
 | Performance | Baseline profiles |
@@ -96,8 +115,9 @@ just ship 0.3.0   # bump version, tag, and push
 ```
 app/src/main/java/com/squads/app/
 ├── auth/           # OAuth flow & token management
-├── data/           # API clients (TeamsApiClient, MailApi, CalendarApi),
-│   │                 models, Room DB, HTML parser, JSON extensions
+├── data/           # API clients (TeamsApiClient, MailApi, CalendarApi), models,
+│   │                 HTML and app card parsers, chat history, message search
+│   ├── calendar/   # Sync of meetings to the Android calendar
 │   ├── db/         # Room database, entities, DAOs, mappers
 │   └── repository/ # ChatRepository, MailRepository
 ├── di/             # Hilt dependency injection
@@ -115,7 +135,7 @@ app/src/main/java/com/squads/app/
 └── viewmodel/      # ViewModels for each feature
 
 .maestro/             # Maestro UI test flows (demo login, navigation, etc.)
-app/src/test/         # JUnit 6 unit tests (HtmlParser, JSON, presence, time)
+app/src/test/         # JUnit 6 unit tests (parsers, search, paging, calendar sync, navigation)
 ```
 
 ## Disclaimer
