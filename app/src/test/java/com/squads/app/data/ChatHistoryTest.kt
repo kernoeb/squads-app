@@ -9,8 +9,11 @@ import org.junit.jupiter.api.Test
 class ChatHistoryTest {
     private val prefix = "https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/conversations/19:abc/messages"
 
-    private fun body(link: String?): String {
-        val json = JSONObject().put("messages", JSONArray())
+    private fun body(
+        link: String?,
+        messages: JSONArray = JSONArray().put(JSONObject().put("id", "1")),
+    ): String {
+        val json = JSONObject().put("messages", messages)
         if (link != null) json.put("_metadata", JSONObject().put("backwardLink", link))
         return json.toString()
     }
@@ -19,6 +22,11 @@ class ChatHistoryTest {
     fun `parseOlderPageUrl returns the backward link of the same chat`() {
         val link = "$prefix?startTime=1&syncState=xyz&pageSize=200"
         assertEquals(link, parseOlderPageUrl(body(link), prefix))
+    }
+
+    @Test
+    fun `parseOlderPageUrl returns null for a page without messages`() {
+        assertNull(parseOlderPageUrl(body("$prefix?startTime=1&syncState=xyz", messages = JSONArray()), prefix))
     }
 
     @Test

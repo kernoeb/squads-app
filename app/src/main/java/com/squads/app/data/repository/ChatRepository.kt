@@ -2,6 +2,7 @@ package com.squads.app.data.repository
 
 import com.squads.app.data.ChatConversation
 import com.squads.app.data.ChatMessage
+import com.squads.app.data.ChatMessagePage
 import com.squads.app.data.HtmlParser
 import com.squads.app.data.TeamsApiClient
 import com.squads.app.data.db.ChatDao
@@ -39,10 +40,13 @@ class ChatRepository
             }
         }
 
-        suspend fun refreshMessages(chatId: String): List<ChatMessage> {
-            val messages = api.getChatMessages(chatId)
-            chatDao.replaceMessages(chatId, messages.map { it.toEntity(chatId) })
-            return messages
+        suspend fun refreshMessages(chatId: String): List<ChatMessage> = refreshMessagesPage(chatId).messages
+
+        /** Same as [refreshMessages], with the link to the page before it. */
+        suspend fun refreshMessagesPage(chatId: String): ChatMessagePage {
+            val page = api.getChatMessagesPage(chatId)
+            chatDao.replaceMessages(chatId, page.messages.map { it.toEntity(chatId) })
+            return page
         }
 
         suspend fun markChatAsRead(

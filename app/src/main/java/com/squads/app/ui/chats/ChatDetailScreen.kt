@@ -86,7 +86,7 @@ import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import java.time.Duration
 
@@ -130,15 +130,15 @@ fun ChatDetailScreen(
         }
     }
 
+    // Keyed on the row count, not on loadingOlder: that state can end before the new rows are laid out, and
+    // would load a page too many. Each load adds or removes rows, so a list still near its top asks again.
     LaunchedEffect(listState, viewModel) {
         snapshotFlow {
             val layout = listState.layoutInfo
-            isNearOldest(layout.visibleItemsInfo.lastOrNull()?.index, layout.totalItemsCount) &&
-                hasOlder &&
-                !loadingOlder &&
-                !messagesLoading
+            val near = isNearOldest(layout.visibleItemsInfo.lastOrNull()?.index, layout.totalItemsCount)
+            layout.totalItemsCount.takeIf { near && hasOlder && !messagesLoading }
         }.distinctUntilChanged()
-            .filter { it }
+            .filterNotNull()
             .collect { viewModel.loadOlderMessages() }
     }
 
