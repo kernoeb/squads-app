@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.NOTES_CHAT_ID
+import com.squads.app.data.PresenceAvailability
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
@@ -178,15 +179,17 @@ fun ChatDetailScreen(
                                             ?: if (isNotes) {
                                                 "Only you"
                                             } else if (currentChat.isOneOnOne) {
-                                                memberPresence?.displayName ?: "Chat"
+                                                memberPresence?.takeIf { it != PresenceAvailability.Unknown }?.displayName
                                             } else {
                                                 "${currentChat.memberCount} members"
                                             }
-                                    Text(
-                                        subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    if (subtitle != null) {
+                                        Text(
+                                            subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }

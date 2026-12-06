@@ -49,7 +49,8 @@ fun Avatar(
 ) {
     val shape = if (isGroup || isBot) MaterialTheme.shapes.medium else CircleShape
 
-    if (presence != null) {
+    // Unknown means Teams sent nothing, as for apps: a grey dot would wrongly read as Offline.
+    if (presence != null && presence != PresenceAvailability.Unknown) {
         Box(modifier = modifier) {
             AvatarContent(photoUrl, name, size, shape, isBot = isBot)
             PresenceBadge(
