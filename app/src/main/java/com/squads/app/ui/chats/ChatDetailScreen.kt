@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +85,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import java.time.Duration
 
@@ -100,6 +103,8 @@ fun ChatDetailScreen(
     val messagesLoading by viewModel.messagesLoading.collectAsState()
     val presenceMap by viewModel.presenceMap.collectAsState()
     val typingSenders by viewModel.typingSenders.collectAsState()
+    val loadingOlder by viewModel.loadingOlder.collectAsState()
+    val hasOlder by viewModel.hasOlder.collectAsState()
     var inputText by remember { mutableStateOf("") }
     var fullscreenImageUrl by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -117,11 +122,24 @@ fun ChatDetailScreen(
     val itemIndexes = remember(reversedMessages) { messageItemIndexes(reversedMessages) }
     val search = rememberChatSearch(viewModel, messages)
 
-    LaunchedEffect(messages.size) {
-        // While searching, the list stays on the match: older pages arrive at the top.
+    // Keyed on the newest message: older pages arrive at the top and must not move the list.
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        // While searching, the list stays on the match.
         if (!search.isOpen && messages.isNotEmpty() && listState.firstVisibleItemIndex <= 3) {
             listState.animateScrollToItem(0)
         }
+    }
+
+    LaunchedEffect(listState, viewModel) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            isNearOldest(layout.visibleItemsInfo.lastOrNull()?.index, layout.totalItemsCount) &&
+                hasOlder &&
+                !loadingOlder &&
+                !messagesLoading
+        }.distinctUntilChanged()
+            .filter { it }
+            .collect { viewModel.loadOlderMessages() }
     }
 
     // Building the first rows during the open transition makes it stutter,
@@ -321,6 +339,14 @@ fun ChatDetailScreen(
                                 }
 
                                 item { Spacer(Modifier.height(8.dp)) }
+
+                                // Last in a reversed list, so it sits above the oldest message. Rows added
+                                // here do not move the ones on screen: the list keeps its place from the bottom.
+                                if (loadingOlder || !hasOlder) {
+                                    item(key = "older-header", contentType = "olderHeader") {
+                                        OlderMessagesHeader(loading = loadingOlder)
+                                    }
+                                }
                             }
 
                             androidx.compose.animation.AnimatedVisibility(
