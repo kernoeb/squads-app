@@ -10,7 +10,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,7 +65,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +83,7 @@ import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassBackdrop
+import com.squads.app.ui.components.animateScrollToCenter
 import com.squads.app.ui.components.animateScrollToStart
 import com.squads.app.viewmodel.ChatsViewModel
 import dev.chrisbanes.haze.HazeInput
@@ -160,7 +163,7 @@ fun ChatDetailScreen(
     val currentItemIndexes by rememberUpdatedState(itemIndexes)
     LaunchedEffect(search.currentMatchId, entered) {
         val index = search.currentMatchId?.let { currentItemIndexes[it] } ?: return@LaunchedEffect
-        if (entered) listState.animateScrollToItem(index)
+        if (entered) listState.animateScrollToCenter(index)
     }
 
     // A message opened from the Search tab: scroll to it once its page is loaded, then tint it for a moment.
@@ -181,7 +184,7 @@ fun ChatDetailScreen(
         val id = foundMessageId ?: return@LaunchedEffect
         val index = itemIndexes[id] ?: return@LaunchedEffect
         if (!entered || messagesLoading) return@LaunchedEffect
-        listState.animateScrollToItem(index)
+        listState.animateScrollToCenter(index)
         jumpHighlightId = id
         jumpPending = false
     }
@@ -352,7 +355,7 @@ fun ChatDetailScreen(
                                         Box(
                                             modifier =
                                                 if (highlight != null) {
-                                                    Modifier.clip(RoundedCornerShape(12.dp)).background(highlight)
+                                                    Modifier.matchTint(highlight, isFirstInGroup)
                                                 } else {
                                                     Modifier
                                                 },
@@ -528,3 +531,21 @@ private fun MessageInput(
         }
     }
 }
+
+// The row has more space above than below, so the tint is drawn with the same margin on both
+// sides of the content. Drawing it, instead of padding the row, keeps the list from moving.
+private fun Modifier.matchTint(
+    color: Color,
+    isFirstInGroup: Boolean,
+) = drawBehind {
+    val top = (messageRowTopPadding(isFirstInGroup) - MATCH_TINT_MARGIN).toPx()
+    val bottom = size.height + (MATCH_TINT_MARGIN - MESSAGE_ROW_BOTTOM_PADDING).toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(0f, top),
+        size = Size(size.width, bottom - top),
+        cornerRadius = CornerRadius(12.dp.toPx()),
+    )
+}
+
+private val MATCH_TINT_MARGIN = 6.dp

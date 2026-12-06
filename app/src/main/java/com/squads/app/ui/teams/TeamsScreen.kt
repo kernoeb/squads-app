@@ -80,6 +80,7 @@ import com.squads.app.ui.components.ListSkeleton
 import com.squads.app.ui.components.ReactionChip
 import com.squads.app.ui.components.ScreenHeader
 import com.squads.app.ui.components.ScrollToTopOnTabReselect
+import com.squads.app.ui.components.animateScrollToCenter
 import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.TeamsViewModel
@@ -326,12 +327,12 @@ private fun ChannelMessagesView(
     val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listState = rememberLazyListState()
     val currentMessages by rememberUpdatedState(messages)
-    // Scrolling to the thread shows its bottom edge. In a tall thread the match can still be off screen.
+    // A thread taller than the screen shows its start, so a match lower in it can still be off screen.
     var revealId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(search.currentMatch) {
         val match = search.currentMatch ?: return@LaunchedEffect
         val index = currentMessages.indexOfFirst { it.id == match.threadId }
-        if (index >= 0) listState.animateScrollToItem(index)
+        if (index >= 0) listState.animateScrollToCenter(index)
         revealId = match.messageId
     }
 
