@@ -1,18 +1,6 @@
 package com.squads.app.ui.chats
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,13 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.dp
 import com.squads.app.data.ChatMessage
+import com.squads.app.ui.components.InPageSearchActions
+import com.squads.app.ui.components.InPageSearchField
 import com.squads.app.viewmodel.ChatsViewModel
 import com.squads.app.viewmodel.findMatches
 import kotlinx.coroutines.delay
@@ -139,23 +123,11 @@ fun rememberChatSearch(
 
 @Composable
 fun ChatSearchField(search: ChatSearchState) {
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    TextField(
-        value = search.query,
-        onValueChange = { search.query = it },
-        modifier = Modifier.focusRequester(focusRequester),
-        placeholder = { Text("Search in chat") },
-        singleLine = true,
-        colors =
-            TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { search.older() }),
+    InPageSearchField(
+        query = search.query,
+        onQueryChange = { search.query = it },
+        placeholder = "Search in chat",
+        onSearch = search::older,
     )
 }
 
@@ -169,18 +141,13 @@ fun ChatSearchActions(search: ChatSearchState) {
             search.searchingOlder || !search.settled -> "Searching…"
             else -> "No matches"
         }
-    Text(
-        label,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 4.dp),
+    InPageSearchActions(
+        label = label,
+        olderEnabled = count > 0 && !search.searchingOlder,
+        newerEnabled = count > 1,
+        onOlder = search::older,
+        onNewer = search::newer,
     )
-    IconButton(onClick = search::older, enabled = count > 0 && !search.searchingOlder) {
-        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Older match")
-    }
-    IconButton(onClick = search::newer, enabled = count > 1) {
-        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Newer match")
-    }
 }
 
 // Position of each message in the chat list: a spacer comes first,
