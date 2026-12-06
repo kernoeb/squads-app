@@ -3,7 +3,9 @@ package com.squads.app.viewmodel
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.toEpochMillis
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.LocalDateTime
 
@@ -55,5 +57,14 @@ class FindTargetMessageTest {
         assertNull(findTargetMessage(messages, MessageTarget(sentAtMillis = startMillis + 5_000)))
         assertNull(findTargetMessage(messages, MessageTarget("not-here", sentAtMillis = null)))
         assertNull(findTargetMessage(emptyList(), MessageTarget("x", startMillis)))
+    }
+
+    @Test
+    fun `targetWindowShown waits for a message older than the time window`() {
+        // The oldest message is 300 ms after this time: the target may be on an older page.
+        assertFalse(targetWindowShown(messages, MessageTarget(sentAtMillis = startMillis + 1_000)))
+        assertTrue(targetWindowShown(messages, MessageTarget(sentAtMillis = startMillis + 10_000)))
+        assertTrue(targetWindowShown(messages, MessageTarget((startMillis + 300).toString(), startMillis)))
+        assertFalse(targetWindowShown(messages, MessageTarget("not-here", sentAtMillis = null)))
     }
 }

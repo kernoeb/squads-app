@@ -488,21 +488,21 @@ class ChatsViewModel
                         }
                     if (ready == null) return@launch
                     val found = { findTargetMessage(_messages.value, target) }
-                    found()?.let {
-                        _foundMessageId.value = it
+                    if (targetWindowShown(_messages.value, target)) {
+                        _foundMessageId.value = found()
                         return@launch
                     }
                     messageFinds.launch {
                         try {
-                            while (loadOlderPage(chatId) { found() == null && canLoadOlder() }) {
+                            while (loadOlderPage(chatId) { !targetWindowShown(_messages.value, target) && canLoadOlder() }) {
                                 // Each turn loads one page.
                             }
-                            if (_selectedChat.value?.id == chatId) _foundMessageId.value = found()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             Log.w(TAG, "Loading older messages failed", e)
                         }
+                        if (_selectedChat.value?.id == chatId) _foundMessageId.value = found()
                     }
                 }
         }

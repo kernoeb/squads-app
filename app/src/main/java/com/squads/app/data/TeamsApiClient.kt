@@ -118,8 +118,13 @@ class TeamsApiClient
                     val invalidGrant =
                         (e as? HttpException)?.errorCode == "invalid_grant" ||
                             e.message?.contains("invalid_grant") == true
-                    // Only search uses the search service: a refusal there must not sign the user out.
-                    if (invalidGrant && scope != SCOPE_SUBSTRATE) {
+                    // The search service may refuse a sign-in that still works elsewhere. A Graph token
+                    // tells the two apart: it signs the user out only if the sign-in is revoked.
+                    if (invalidGrant && scope == SCOPE_SUBSTRATE) {
+                        refreshAccessToken(refreshToken, SCOPE_GRAPH)
+                        throw e
+                    }
+                    if (invalidGrant) {
                         Log.w(TAG, "Refresh token expired or revoked, logging out")
                         clearAll()
                         authManager.logout()

@@ -33,6 +33,13 @@ class MessageSearchTest {
     }
 
     @Test
+    fun `parseHitSummary keeps words apart across line breaks`() {
+        val summary = parseHitSummary("first<br>second</p><p><b class=\"hl\">third</b>")
+        assertEquals("first second third", summary.text)
+        assertEquals(listOf("third"), summary.bold())
+    }
+
+    @Test
     fun `parseHitSummary decodes entities after reading the tags`() {
         val summary = parseHitSummary("it&#39;s <c0>R&amp;D</c0> &lt;b&gt;time&lt;/b&gt;")
         assertEquals("it's R&D <b>time</b>", summary.text)
@@ -188,6 +195,17 @@ class MessageSearchTest {
         val hit = parseMessageSearchResponse(body).single()
         assertEquals("1700000000123", hit.messageId)
         assertEquals(1700000000123L, hit.sentAtMillis)
+    }
+
+    @Test
+    fun `parseMessageSearchResponse ignores an id that is not a chat service id`() {
+        val body =
+            """{"EntitySets":[{"ResultSets":[{"Results":[
+              {"Source":{"ClientConversationId":"19:x@thread.v2","InternetMessageId":"<1700000000@example.test>"}}
+            ]}]}]}"""
+        val hit = parseMessageSearchResponse(body).single()
+        assertNull(hit.messageId)
+        assertNull(hit.sentAtMillis)
     }
 
     @Test

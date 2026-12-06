@@ -6,6 +6,7 @@ import org.jsoup.parser.Parser
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeParseException
 import java.util.UUID
 
 internal const val SUBSTRATE_SEARCH_URL = "https://substrate.office.com/search/api/v2/query"
@@ -34,10 +35,12 @@ data class HitSummary(
 )
 
 private val HIT_TAG = Regex("</?[A-Za-z][^<>]*>")
-private val HIGHLIGHT_OPEN = setOf("<c0>", "<b>")
-private val HIGHLIGHT_CLOSE = setOf("</c0>", "</b>")
-private const val CUT_TAG = "<ddd/>"
-private val CHAT_SERVICE_ID = Regex("^<?(\\d{10,16})(@[^>]*)?>?$")
+private val HIGHLIGHT_TAGS = setOf("c0", "b")
+private const val CUT_TAG = "ddd"
+private val BREAK_TAGS = setOf("br", "p", "div", "li")
+
+// Chat service ids are the arrival time in epoch milliseconds: 13 digits until the year 2286.
+private val CHAT_SERVICE_ID = Regex("^<?(\\d{13})(@[^>]*)?>?$")
 private const val CHANNEL_POST_MARK = ";messageid="
 
 // Matched words come inside <c0>…</c0> or <b>…</b>, and cut text as <ddd/>. Other tags are dropped.
@@ -50,14 +53,19 @@ internal fun parseHitSummary(summary: String): HitSummary {
     for (tag in HIT_TAG.findAll(summary)) {
         text.append(Parser.unescapeEntities(summary.substring(last, tag.range.first), false))
         last = tag.range.last + 1
-        val name = tag.value.lowercase().replace(" ", "")
-        when {
-            name in HIGHLIGHT_OPEN -> if (openAt < 0) openAt = text.length
-            name in HIGHLIGHT_CLOSE -> {
-                if (openAt in 0 until text.length) highlights += openAt until text.length
-                openAt = -1
-            }
-            name == CUT_TAG -> text.append("…")
+        val closing = tag.value.startsWith("</")
+        val name = tag.value.trimStart('<', '/').takeWhile { it.isLetterOrDigit() }
+        when (name.lowercase()) {
+            in HIGHLIGHT_TAGS ->
+                if (!closing) {
+                    if (openAt < 0) openAt = text.length
+                } else {
+                    if (openAt in 0 until text.length) highlights += openAt until text.length
+                    openAt = -1
+                }
+            CUT_TAG -> text.append("…")
+            // A line break must not glue the words on each side together.
+            in BREAK_TAGS -> text.append(' ')
         }
     }
     text.append(Parser.unescapeEntities(summary.substring(last), false))
@@ -126,13 +134,13 @@ internal fun parseMessageSearchResponse(body: String): List<MessageSearchHit> =
             val chatId = source.str("ClientConversationId")
             if (chatId.isEmpty() || CHANNEL_POST_MARK in chatId) return@mapNotNull null
             val messageId = CHAT_SERVICE_ID.find(source.str("InternetMessageId").trim())?.groupValues?.get(1)
-            val sent = parseTimestamp(source.str("DateTimeSent")).takeIf { it != LocalDateTime.MIN }
+            val sentAt = parseEpochMillis(source.str("DateTimeSent"))
             val email = source.optJSONObject("From")?.optJSONObject("EmailAddress")
             val summary = hit.str("HitHighlightedSummary")
             MessageSearchHit(
                 chatId = chatId,
                 messageId = messageId,
-                sentAtMillis = sent?.toEpochMillis() ?: messageId?.toLongOrNull(),
+                sentAtMillis = sentAt ?: messageId?.toLongOrNull(),
                 senderName =
                     email
                         ?.str("Name")
@@ -147,3 +155,11 @@ internal fun parseMessageSearchResponse(body: String): List<MessageSearchHit> =
                     },
             )
         }.distinctBy { Triple(it.chatId, it.messageId, it.sentAtMillis) }
+
+// Read as an instant: a local time is ambiguous for the hour when clocks go back.
+private fun parseEpochMillis(ts: String): Long? =
+    try {
+        Instant.parse(ts.trim()).toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        parseTimestamp(ts).takeIf { it != LocalDateTime.MIN }?.toEpochMillis()
+    }

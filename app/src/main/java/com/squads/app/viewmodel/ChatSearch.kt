@@ -58,3 +58,17 @@ internal fun findTargetMessage(
         .minByOrNull { (_, gap) -> gap }
         ?.first
 }
+
+// True once no older page can hold a closer match: the exact id is shown, or a shown message is
+// older than the whole time window. Until then, a match at the top of the list may be the wrong one.
+internal fun targetWindowShown(
+    messages: List<ChatMessage>,
+    target: MessageTarget,
+): Boolean {
+    target.messageId?.let { id -> if (messages.any { it.id == id }) return true }
+    val sentAt = target.sentAtMillis ?: return false
+    return messages.any { msg ->
+        val byId = msg.id.toLongOrNull() ?: Long.MIN_VALUE
+        maxOf(byId, msg.timestamp.toEpochMillis()) < sentAt - MESSAGE_TIME_TOLERANCE_MS
+    }
+}

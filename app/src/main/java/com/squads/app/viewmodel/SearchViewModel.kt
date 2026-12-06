@@ -21,6 +21,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+// Token errors for the search service that the next search would hit again. The app cannot
+// complete an extra sign-in step, such as MFA, so interaction_required counts too.
+private val REFUSED_SIGN_IN = setOf("invalid_grant", "interaction_required")
+
 @HiltViewModel
 class SearchViewModel
     @Inject
@@ -69,7 +73,7 @@ class SearchViewModel
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is HttpException && (e.code == 401 || e.code == 403 || e.errorCode == "invalid_grant")) {
+                if (e is HttpException && (e.code == 401 || e.code == 403 || e.errorCode in REFUSED_SIGN_IN)) {
                     messageSearchDenied = true
                 }
                 if (!messageSearchFailureLogged) {
