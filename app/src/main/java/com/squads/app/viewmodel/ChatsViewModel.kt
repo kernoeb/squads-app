@@ -95,10 +95,16 @@ class ChatsViewModel
         private val scrollingOlder = MutableStateFlow(false)
         private val olderScrolls = LatestLoad(viewModelScope, scrollingOlder)
 
+        // True while older pages load to find a message opened from the Search tab.
+        private val findingMessage = MutableStateFlow(false)
+        private val messageFinds = LatestLoad(viewModelScope, findingMessage)
+        private var findMessageJob: Job? = null
+
         /** True while a page of older messages loads, for the search or for scrolling. */
         val loadingOlder: StateFlow<Boolean> =
-            combine(_searchingOlder, scrollingOlder) { searching, scrolling -> searching || scrolling }
-                .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+            combine(_searchingOlder, scrollingOlder, findingMessage) { searching, scrolling, finding ->
+                searching || scrolling || finding
+            }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
         // False once the server has said the open chat has no older page.
         private val _hasOlder = MutableStateFlow(true)
@@ -181,6 +187,7 @@ class ChatsViewModel
             chatRefreshes.cancel()
             resetOlderMessages()
             openChatJob?.cancel()
+            findMessageJob?.cancel()
             chatPollingJob?.cancel()
             messagePollingJob?.cancel()
             chatRefreshJob?.cancel()
@@ -393,6 +400,7 @@ class ChatsViewModel
         private fun resetOlderMessages() {
             olderSearches.cancel()
             olderScrolls.cancel()
+            messageFinds.cancel()
             olderPageLock = Mutex()
             olderLoaded = false
             olderPageUrl = null
@@ -452,6 +460,39 @@ class ChatsViewModel
                     Log.w(TAG, "Loading older messages failed", e)
                 }
             }
+        }
+
+        /**
+         * Loads older pages of [chatId] until [messageId] is shown, there is no older page,
+         * or [CHAT_SEARCH_MESSAGE_CAP] messages are shown. Call it after [openChat].
+         */
+        fun findMessage(
+            chatId: String,
+            messageId: String,
+        ) {
+            findMessageJob?.cancel()
+            // Waits outside messageFinds: opening the chat cancels older loads, and would cancel the wait too.
+            findMessageJob =
+                viewModelScope.launch {
+                    val ready =
+                        withTimeoutOrNull(OPEN_CHAT_TIMEOUT_MS) {
+                            combine(_selectedChat, _messagesLoading) { chat, loading -> chat?.id == chatId && !loading }
+                                .first { it }
+                        }
+                    if (ready == null || _messages.value.any { it.id == messageId }) return@launch
+                    messageFinds.launch {
+                        try {
+                            val wanted = { _messages.value.none { it.id == messageId } && canLoadOlder() }
+                            while (loadOlderPage(chatId, wanted)) {
+                                // Each turn loads one page.
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Loading older messages failed", e)
+                        }
+                    }
+                }
         }
 
         /** True when the open chat may have older messages that the search has not loaded yet. */

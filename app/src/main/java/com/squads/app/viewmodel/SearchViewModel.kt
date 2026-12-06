@@ -4,11 +4,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.squads.app.auth.AuthManager
+import com.squads.app.data.ChatConversation
+import com.squads.app.data.HttpException
 import com.squads.app.data.MailApi
+import com.squads.app.data.MessageSearchHit
 import com.squads.app.data.SearchResult
 import com.squads.app.data.SearchResultType
 import com.squads.app.data.TeamsApiClient
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -46,7 +50,31 @@ class SearchViewModel
                     _results.value = emptyList()
                     _isSearching.value = false
                     lastSearchQuery = null
+                    messageSearchDenied = false
+                    messageSearchFailureLogged = false
                 }
+            }
+        }
+
+        // Set once the Graph token is refused for message search, so later searches skip it.
+        private var messageSearchDenied = false
+        private var messageSearchFailureLogged = false
+
+        // Message search needs a Graph permission the sign-in may not grant. Any failure
+        // hides message results: the rest of the search works as before.
+        private suspend fun searchMessages(query: String): List<MessageSearchHit> {
+            if (messageSearchDenied) return emptyList()
+            return try {
+                api.searchChatMessages(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is HttpException && (e.code == 401 || e.code == 403)) messageSearchDenied = true
+                if (!messageSearchFailureLogged) {
+                    messageSearchFailureLogged = true
+                    Log.w("SearchViewModel", "Message search failed, hiding message results: ${(e as? HttpException)?.summary ?: e}")
+                }
+                emptyList()
             }
         }
 
@@ -74,27 +102,38 @@ class SearchViewModel
 
                     val q = query.lowercase()
 
-                    // Search chats and mail in parallel
-                    val chatsDeferred =
+                    // Search chats, messages and mail in parallel
+                    val chatListDeferred =
                         async {
                             try {
-                                val (chats, _) = api.getUserDetails()
-                                chats
-                                    .filter {
-                                        it.title.lowercase().contains(q) || it.lastMessage.lowercase().contains(q)
-                                    }.map {
-                                        SearchResult(
-                                            type = SearchResultType.CHAT,
-                                            title = it.title,
-                                            subtitle = "Chat",
-                                            preview = it.lastMessage,
-                                            id = it.id,
-                                        )
-                                    }
+                                api.getUserDetails().first
                             } catch (e: Exception) {
                                 Log.w("SearchViewModel", "Chat search failed", e)
-                                emptyList()
+                                null
                             }
+                        }
+                    val chatsDeferred =
+                        async {
+                            chatListDeferred
+                                .await()
+                                .orEmpty()
+                                .filter {
+                                    it.title.lowercase().contains(q) || it.lastMessage.lowercase().contains(q)
+                                }.map {
+                                    SearchResult(
+                                        type = SearchResultType.CHAT,
+                                        title = it.title,
+                                        subtitle = "Chat",
+                                        preview = it.lastMessage,
+                                        id = it.id,
+                                    )
+                                }
+                        }
+
+                    val messagesDeferred =
+                        async {
+                            val hits = searchMessages(query)
+                            messageResults(hits, chatListDeferred.await())
                         }
 
                     val mailDeferred =
@@ -117,9 +156,32 @@ class SearchViewModel
                             }
                         }
 
-                    _results.value = chatsDeferred.await() + mailDeferred.await()
+                    _results.value = chatsDeferred.await() + messagesDeferred.await() + mailDeferred.await()
                     _isSearching.value = false
                     lastSearchQuery = query
                 }
         }
     }
+
+// Hits from chats missing from the chat list are left out: the Chats tab could not open them.
+// Without a chat list, every hit is kept, with no chat title.
+internal fun messageResults(
+    hits: List<MessageSearchHit>,
+    chats: List<ChatConversation>?,
+): List<SearchResult> {
+    val titles = chats?.associate { it.id to it.title }
+    return hits
+        .filter { titles == null || it.chatId in titles }
+        .map {
+            SearchResult(
+                type = SearchResultType.MESSAGE,
+                title = it.senderName,
+                subtitle = titles?.get(it.chatId) ?: "Chat",
+                preview = it.snippet.text,
+                id = it.messageId,
+                chatId = it.chatId,
+                timestamp = it.timestamp,
+                previewHighlights = it.snippet.highlights,
+            )
+        }
+}

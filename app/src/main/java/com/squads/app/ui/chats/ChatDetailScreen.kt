@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -86,18 +87,21 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.CupertinoMaterials
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import java.time.Duration
 
 private const val MESSAGE_GROUP_GAP_MINUTES = 5L
+private const val JUMP_HIGHLIGHT_MS = 3_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatDetailScreen(
     viewModel: ChatsViewModel,
     onBack: () -> Unit,
+    targetMessageId: String? = null,
 ) {
     val chat by viewModel.selectedChat.collectAsState()
     val messages by viewModel.messages.collectAsState()
@@ -154,6 +158,25 @@ fun ChatDetailScreen(
     LaunchedEffect(search.currentMatchId, entered) {
         val index = search.currentMatchId?.let { currentItemIndexes[it] } ?: return@LaunchedEffect
         if (entered) listState.animateScrollToItem(index)
+    }
+
+    // A message opened from the Search tab: scroll to it once its page is loaded, then tint it for a moment.
+    var jumpTarget by rememberSaveable(targetMessageId) { mutableStateOf(targetMessageId) }
+    var jumpHighlightId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(search.isOpen) { if (search.isOpen) jumpTarget = null }
+    LaunchedEffect(jumpTarget, entered, itemIndexes) {
+        val id = jumpTarget ?: return@LaunchedEffect
+        val index = itemIndexes[id] ?: return@LaunchedEffect
+        if (!entered) return@LaunchedEffect
+        listState.animateScrollToItem(index)
+        jumpHighlightId = id
+        jumpTarget = null
+    }
+    LaunchedEffect(jumpHighlightId) {
+        if (jumpHighlightId != null) {
+            delay(JUMP_HIGHLIGHT_MS)
+            jumpHighlightId = null
+        }
     }
 
     Scaffold(
@@ -309,7 +332,7 @@ fun ChatDetailScreen(
                                     item(key = msg.id, contentType = "message") {
                                         val highlight =
                                             when (msg.id) {
-                                                search.currentMatchId -> matchHighlight
+                                                search.currentMatchId, jumpHighlightId -> matchHighlight
                                                 in search.matchIds -> matchHighlight.copy(alpha = 0.35f)
                                                 else -> null
                                             }

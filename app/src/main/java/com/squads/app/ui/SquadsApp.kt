@@ -213,14 +213,16 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                 val chatsViewModel: ChatsViewModel = hiltViewModel()
                                 // A system back gesture skips onBack: stop polling when the page leaves instead.
                                 // A rotation also disposes the page, so polling starts again when it comes back.
-                                DisposableEffect(route.chatId) {
+                                DisposableEffect(route.chatId, route.messageId) {
                                     // Search and a restored page only know the chat id.
                                     chatsViewModel.openChat(route.chatId)
+                                    route.messageId?.let { chatsViewModel.findMessage(route.chatId, it) }
                                     chatsViewModel.resumeMessagePolling(route.chatId)
                                     onDispose { chatsViewModel.stopMessagePolling(route.chatId) }
                                 }
                                 ChatDetailScreen(
                                     viewModel = chatsViewModel,
+                                    targetMessageId = route.messageId,
                                     onBack = {
                                         chatsViewModel.stopMessagePolling()
                                         navigator.goBack()
@@ -280,6 +282,12 @@ private fun MainApp(authViewModel: AuthViewModel) {
                             SearchScreen(
                                 onChatClick = { chatId ->
                                     navigator.openFromSearch(ChatsList, ChatDetail(chatId = chatId, fromSearch = true))
+                                },
+                                onMessageClick = { chatId, messageId ->
+                                    navigator.openFromSearch(
+                                        ChatsList,
+                                        ChatDetail(chatId = chatId, fromSearch = true, messageId = messageId),
+                                    )
                                 },
                                 onMailClick = { mailId ->
                                     navigator.openFromSearch(MailList, MailDetail(mailId = mailId, fromSearch = true))

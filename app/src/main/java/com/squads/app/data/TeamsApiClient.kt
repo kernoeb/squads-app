@@ -206,6 +206,11 @@ class TeamsApiClient
             headers: Map<String, String> = emptyMap(),
         ) = authenticatedGet(path, SCOPE_GRAPH, headers)
 
+        internal suspend fun graphPost(
+            url: String,
+            jsonBody: String,
+        ): String = httpPostRaw(url, jsonBody, "application/json", token = getToken(SCOPE_GRAPH))
+
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
 
@@ -764,6 +769,16 @@ class TeamsApiClient
             url
                 .replace(CHATSVC_CONTACT_REGEX, "")
                 .removePrefix("https://notifications.skype.net/v1/users/ME/contacts/")
+
+        /**
+         * Chat messages whose text matches [query], newest first, from the Graph search.
+         * Needs the Chat.Read permission on the Graph token: throws when the token lacks it.
+         */
+        suspend fun searchChatMessages(query: String): List<MessageSearchHit> {
+            if (isDemoMode) return mockRepository.searchMessages(query)
+            val body = messageSearchRequestBody(query) ?: return emptyList()
+            return parseMessageSearchResponse(graphPost(GRAPH_SEARCH_URL, body))
+        }
 
         // ─── Teams / channels ────────────────────────────────────────
 
