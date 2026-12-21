@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -70,6 +72,9 @@ class AuthManager
         private val _activeTenantId = MutableStateFlow(prefs.getString(KEY_ACTIVE_TENANT_ID, null))
         val activeTenantId: StateFlow<String?> = _activeTenantId
 
+        private val _homeTenantId = MutableStateFlow(prefs.getString(KEY_HOME_TENANT_ID, null))
+        val homeTenantId: StateFlow<String?> = _homeTenantId
+
         private val _activeTenantName = MutableStateFlow(prefs.getString(KEY_ACTIVE_TENANT_NAME, null))
         val activeTenantName: StateFlow<String?> = _activeTenantName
 
@@ -79,8 +84,12 @@ class AuthManager
         private val _deviceCodeState = MutableStateFlow<DeviceCodeState>(DeviceCodeState.Idle)
         val deviceCodeState: StateFlow<DeviceCodeState> = _deviceCodeState
 
-        /** Emits each time a new session starts (login after logout). */
-        fun onSessionStart(): Flow<Boolean> = isAuthenticated.drop(1).filter { it }
+        /** Emits on login after logout and on every organization switch so all ViewModels reset together. */
+        fun onSessionStart(): Flow<Boolean> =
+            merge(
+                isAuthenticated.drop(1).filter { it },
+                tenantSwitchVersion.drop(1).filter { isAuthenticated.value }.map { true },
+            )
 
         // Stored between steps so openBrowserAndPoll can use it
         private var pendingDeviceCode: String? = null
@@ -244,6 +253,13 @@ class AuthManager
             _userName.value = name
         }
 
+        fun setHomeTenantId(tenantId: String) {
+            val normalized = tenantId.trim().lowercase().ifEmpty { return }
+            if (_homeTenantId.value == normalized) return
+            prefs.edit { putString(KEY_HOME_TENANT_ID, normalized) }
+            _homeTenantId.value = normalized
+        }
+
         fun updateActiveTenantName(tenantName: String) {
             if (tenantName.isBlank()) return
             prefs.edit { putString(KEY_ACTIVE_TENANT_NAME, tenantName) }
@@ -273,6 +289,7 @@ class AuthManager
             _isAuthenticated.value = false
             _userName.value = null
             _activeTenantId.value = null
+            _homeTenantId.value = null
             _activeTenantName.value = null
             _deviceCodeState.value = DeviceCodeState.Idle
         }
@@ -285,6 +302,7 @@ class AuthManager
             const val MOCK_REFRESH_TOKEN = "mock_refresh_token"
             private const val TAG = "AuthManager"
             private const val KEY_ACTIVE_TENANT_ID = "active_tenant_id"
+            private const val KEY_HOME_TENANT_ID = "home_tenant_id"
             private const val KEY_ACTIVE_TENANT_NAME = "active_tenant_name"
             private const val MAX_UI_ERROR_CHARS = 120
 

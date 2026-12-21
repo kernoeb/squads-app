@@ -1,21 +1,16 @@
 package com.squads.app.ui.profile
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.Avatar
+import com.squads.app.ui.components.TenantRow
 import com.squads.app.viewmodel.AuthViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,6 +43,7 @@ fun ProfileScreen(
     val myUserId by authViewModel.myUserId.collectAsState()
     val tenants by authViewModel.tenants.collectAsState()
     val activeTenantId by authViewModel.activeTenantId.collectAsState()
+    val homeTenantId by authViewModel.homeTenantId.collectAsState()
     val photoUrl = myUserId?.let { graphProfilePhotoUrl(it) }
     val context = LocalContext.current
     val versionName = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
@@ -107,6 +104,7 @@ fun ProfileScreen(
             }
 
             if (tenants.isNotEmpty()) {
+                val effectiveActiveId = activeTenantId ?: homeTenantId ?: tenants.firstOrNull { !it.isGuest }?.id
                 Spacer(Modifier.height(24.dp))
                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                     Text(
@@ -117,51 +115,12 @@ fun ProfileScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     tenants.forEach { tenant ->
-                        val isSelected =
-                            if (tenant.isGuest) {
-                                activeTenantId.equals(tenant.id, ignoreCase = true)
-                            } else {
-                                activeTenantId == null
-                            }
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { authViewModel.switchTenant(tenant) }
-                                    .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Default.Business,
-                                contentDescription = null,
-                                tint =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tenant.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                Text(
-                                    text = if (tenant.isGuest) "Guest organization" else "Home organization",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = "Active",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                        TenantRow(
+                            tenant = tenant,
+                            isSelected = tenant.id.equals(effectiveActiveId, ignoreCase = true),
+                            onClick = { authViewModel.switchTenant(tenant) },
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
                     }
                 }
             }

@@ -41,6 +41,7 @@ class AuthViewModel
         val isOnline = networkMonitor.isOnline
         val myUserId = apiClient.myUserId
         val activeTenantId = authManager.activeTenantId
+        val homeTenantId = authManager.homeTenantId
         val activeTenantName = authManager.activeTenantName
         val tenantSwitchVersion = authManager.tenantSwitchVersion
 
@@ -52,6 +53,8 @@ class AuthViewModel
 
         private val _isSwitchingTenant = MutableStateFlow(false)
         val isSwitchingTenant: StateFlow<Boolean> = _isSwitchingTenant
+
+        private var verifyingTenant = false
 
         private val _tenantError = MutableStateFlow<String?>(null)
         val tenantError: StateFlow<String?> = _tenantError
@@ -88,6 +91,11 @@ class AuthViewModel
                     }
                 }
             }
+            viewModelScope.launch {
+                apiClient.guestTenantRevoked.collect {
+                    fallbackToHomeTenant()
+                }
+            }
         }
 
         fun loadTenants() {
@@ -95,12 +103,12 @@ class AuthViewModel
                 try {
                     val list = apiClient.listTenants()
                     _tenants.value = list
-                    // Fill in home org name on first load if not yet stored
-                    if (activeTenantName.value == null && activeTenantId.value == null) {
-                        val home = list.firstOrNull { !it.isGuest }
-                        if (home != null) {
-                            authManager.updateActiveTenantName(home.name)
-                        }
+                    val home = resolveHomeTenant(list)
+                    if (home != null && homeTenantId.value == null) {
+                        authManager.setHomeTenantId(home.id)
+                    }
+                    if (activeTenantName.value == null && activeTenantId.value == null && home != null) {
+                        authManager.updateActiveTenantName(home.name)
                     }
                 } catch (e: Exception) {
                     Log.w("AuthViewModel", "Failed to load tenants: ${e.message}")
@@ -108,29 +116,75 @@ class AuthViewModel
             }
         }
 
+        private fun resolveHomeTenant(list: List<TeamsTenant>): TeamsTenant? {
+            val knownHomeId = homeTenantId.value
+            if (knownHomeId != null) {
+                list.firstOrNull { it.id.equals(knownHomeId, ignoreCase = true) }?.let { return it }
+            }
+            return list.firstOrNull { !it.isGuest }
+        }
+
         fun switchTenant(tenant: TeamsTenant) {
-            val targetId = if (tenant.isGuest) tenant.id else null
-            if (targetId == activeTenantId.value || _isSwitchingTenant.value) return
+            val homeId = homeTenantId.value ?: _tenants.value.firstOrNull { !it.isGuest }?.id
+            val isHome = homeId != null && tenant.id.equals(homeId, ignoreCase = true)
+            val targetId = if (isHome) null else tenant.id
+            if (targetId == activeTenantId.value || _isSwitchingTenant.value || verifyingTenant) return
+
             viewModelScope.launch {
-                _isSwitchingTenant.value = true
+                verifyingTenant = true
                 _tenantError.value = null
                 try {
-                    // Verify token exchange for the target tenant before clearing current data.
+                    // Verify access before unmounting MainApp or wiping local state.
                     apiClient.verifyTenantAccess(targetId)
-                    trouterClient.stop()
-                    apiClient.clearForTenantSwitch()
-                    withContext(Dispatchers.IO) {
-                        database.clearAllTables()
-                    }
-                    imageLoader.memoryCache?.clear()
-                    authManager.setActiveTenant(targetId, tenant.name)
                 } catch (e: Exception) {
-                    Log.w("AuthViewModel", "Switch tenant failed: ${e.message}")
-                    _tenantError.value = e.message ?: "Could not switch organization"
+                    Log.w("AuthViewModel", "Tenant access verification failed: ${e.javaClass.simpleName}")
+                    _tenantError.value = "Could not switch to this organization."
+                    verifyingTenant = false
+                    return@launch
+                }
+
+                _isSwitchingTenant.value = true
+                try {
+                    applyTenantSwitch(targetId, tenant.name)
+                } catch (e: Exception) {
+                    Log.w("AuthViewModel", "Switch tenant failed: ${e.javaClass.simpleName}")
+                    apiClient.activate()
+                    _tenantError.value = "Could not switch to this organization."
                 } finally {
+                    verifyingTenant = false
                     _isSwitchingTenant.value = false
                 }
             }
+        }
+
+        private suspend fun fallbackToHomeTenant() {
+            if (activeTenantId.value == null || _isSwitchingTenant.value) return
+            _isSwitchingTenant.value = true
+            try {
+                val homeName = resolveHomeTenant(_tenants.value)?.name
+                applyTenantSwitch(targetId = null, tenantName = homeName)
+                _tenantError.value = "Lost access to that organization. Returned to your home organization."
+            } catch (e: Exception) {
+                Log.w("AuthViewModel", "Fallback to home tenant failed: ${e.javaClass.simpleName}")
+                apiClient.activate()
+            } finally {
+                _isSwitchingTenant.value = false
+            }
+        }
+
+        private suspend fun applyTenantSwitch(
+            targetId: String?,
+            tenantName: String?,
+        ) {
+            // Stop Trouter and block in-flight API polls before wiping Room/caches.
+            trouterClient.stop()
+            apiClient.clearForTenantSwitch()
+            withContext(Dispatchers.IO) {
+                database.clearAllTables()
+            }
+            imageLoader.memoryCache?.clear()
+            apiClient.activate()
+            authManager.setActiveTenant(targetId, tenantName)
         }
 
         fun clearTenantError() {

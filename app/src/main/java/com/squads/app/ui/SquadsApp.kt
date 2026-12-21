@@ -155,6 +155,7 @@ private fun MainApp(authViewModel: AuthViewModel) {
     val navigator = remember { Navigator(navigationState) }
     val tenants by authViewModel.tenants.collectAsState()
     val activeTenantId by authViewModel.activeTenantId.collectAsState()
+    val homeTenantId by authViewModel.homeTenantId.collectAsState()
     val activeTenantName by authViewModel.activeTenantName.collectAsState()
     var showTenantSwitcher by remember { mutableStateOf(false) }
     val view = LocalView.current
@@ -362,6 +363,7 @@ private fun MainApp(authViewModel: AuthViewModel) {
             TenantSwitcherSheet(
                 tenants = tenants,
                 activeTenantId = activeTenantId,
+                homeTenantId = homeTenantId,
                 onSelect = { tenant -> authViewModel.switchTenant(tenant) },
                 onDismiss = { showTenantSwitcher = false },
             )

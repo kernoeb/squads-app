@@ -71,14 +71,66 @@ fun TenantSwitcherChip(
     }
 }
 
+@Composable
+fun TenantRow(
+    tenant: TeamsTenant,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Default.Business,
+            contentDescription = null,
+            tint =
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tenant.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (tenant.isGuest) "Guest organization" else "Home organization",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (isSelected) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = "Active",
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TenantSwitcherSheet(
     tenants: List<TeamsTenant>,
     activeTenantId: String?,
+    homeTenantId: String?,
     onSelect: (TeamsTenant) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val effectiveActiveId = activeTenantId ?: homeTenantId ?: tenants.firstOrNull { !it.isGuest }?.id
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
             Text(
@@ -89,55 +141,16 @@ fun TenantSwitcherSheet(
             )
             Spacer(Modifier.height(4.dp))
             tenants.forEach { tenant ->
-                val isSelected =
-                    if (tenant.isGuest) {
-                        activeTenantId.equals(tenant.id, ignoreCase = true)
-                    } else {
-                        activeTenantId == null
-                    }
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSelect(tenant)
-                                onDismiss()
-                            }.padding(horizontal = 24.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.Business,
-                        contentDescription = null,
-                        tint =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tenant.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (tenant.isGuest) "Guest organization" else "Home organization",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (isSelected) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = "Active",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                val isSelected = tenant.id.equals(effectiveActiveId, ignoreCase = true)
+                TenantRow(
+                    tenant = tenant,
+                    isSelected = isSelected,
+                    onClick = {
+                        onSelect(tenant)
+                        onDismiss()
+                    },
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+                )
             }
         }
     }
