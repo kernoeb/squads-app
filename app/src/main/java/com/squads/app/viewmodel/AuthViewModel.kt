@@ -41,6 +41,7 @@ class AuthViewModel
         val deviceCodeState = authManager.deviceCodeState
         val isOnline = networkMonitor.isOnline
         val myUserId = apiClient.myUserId
+        val homeUserId = apiClient.homeUserId
         val activeTenantId = authManager.activeTenantId
         val homeTenantId = authManager.homeTenantId
         val activeTenantName = authManager.activeTenantName

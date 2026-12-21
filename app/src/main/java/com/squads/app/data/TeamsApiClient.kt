@@ -68,6 +68,9 @@ class TeamsApiClient
         private val _myUserId = MutableStateFlow<String?>(null)
         val myUserId: StateFlow<String?> = _myUserId
 
+        private val _homeUserId = MutableStateFlow<String?>(null)
+        val homeUserId: StateFlow<String?> = _homeUserId
+
         private val _guestTenantRevoked = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val guestTenantRevoked: SharedFlow<Unit> = _guestTenantRevoked
 
@@ -277,7 +280,11 @@ class TeamsApiClient
                 null
             } else {
                 when (TokenScopeResolver.resolve(url)) {
-                    TokenScope.GRAPH -> getToken(SCOPE_GRAPH, tenantOverride = null)
+                    TokenScope.GRAPH -> {
+                        val homeId = _homeUserId.value
+                        val isOwnHomePhoto = homeId != null && url.contains("/users/$homeId/", ignoreCase = true)
+                        if (isOwnHomePhoto) getToken(SCOPE_GRAPH, tenantOverride = null) else getToken(SCOPE_GRAPH)
+                    }
                     TokenScope.IC3 -> getToken(SCOPE_IC3)
                     null -> null
                 }
@@ -289,16 +296,19 @@ class TeamsApiClient
             if (isDemoMode) {
                 val mock = mockRepository.getMe()
                 _myUserId.value = mock.id
+                _homeUserId.value = mock.id
                 return mock
             }
             val json = JSONObject(graphGet("https://graph.microsoft.com/v1.0/me?\$select=id,displayName,mail,jobTitle"))
+            val homeId = json.str("id")
+            if (homeId.isNotEmpty()) _homeUserId.value = homeId
             val effectiveId =
                 if (authManager.activeTenantId.value != null) {
                     authManager.activeTenantUserId.value
                         ?: extractClaimFromJwt(getToken(SCOPE_CHATSVCAGG), "oid")
-                        ?: json.str("id")
+                        ?: homeId
                 } else {
-                    json.str("id")
+                    homeId
                 }
             _myUserId.value = effectiveId
             return UserProfile(
@@ -605,6 +615,7 @@ class TeamsApiClient
             resolvedBotGroups.clear()
             cachedTenantId = null
             _myUserId.value = null
+            _homeUserId.value = null
             regionConfig.clear()
             invalidateCache()
             HtmlParser.clearCache()

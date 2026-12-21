@@ -25,6 +25,7 @@ object TenantParser {
                     .optString("userId", "")
                     .trim()
                     .lowercase()
+                    .removePrefix("8:orgid:")
                     .ifEmpty { null }
             out += TeamsTenant(id = id, name = name, isGuest = isGuest, userId = userId)
         }

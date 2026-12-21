@@ -40,11 +40,12 @@ fun ProfileScreen(
     onBack: () -> Unit,
 ) {
     val userName by authViewModel.userName.collectAsState()
+    val homeUserId by authViewModel.homeUserId.collectAsState()
     val myUserId by authViewModel.myUserId.collectAsState()
     val tenants by authViewModel.tenants.collectAsState()
     val activeTenantId by authViewModel.activeTenantId.collectAsState()
     val homeTenantId by authViewModel.homeTenantId.collectAsState()
-    val photoUrl = myUserId?.let { graphProfilePhotoUrl(it) }
+    val photoUrl = (homeUserId ?: myUserId)?.let { graphProfilePhotoUrl(it) }
     val context = LocalContext.current
     val versionName = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
 
