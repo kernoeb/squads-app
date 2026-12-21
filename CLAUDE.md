@@ -40,6 +40,8 @@ MVVM with Jetpack Compose. Single-activity app (`MainActivity`) → `SquadsApp()
 
 **Demo mode**: `authManager.mockLogin()` sets a sentinel refresh token (`"mock_refresh_token"`). `TeamsApiClient` checks `isDemoMode` at the top of every public API method and routes to `MockRepository` for demo data. Check `authViewModel.isDemoMode` to branch UI behavior.
 
+**Organizations (tenants)**: an account has a home organization and can be a guest in others. `TeamsApiClient.listTenants()` reads them from the Teams `users/tenants` endpoint (`TenantParser`), and `TenantSwitcherSheet` picks one. `AuthManager` stores the active tenant (`null` means home) and gets tokens from that tenant. `AuthViewModel.switchTenant()` first checks that the target tenant gives a token. Then it stops polls and Trouter, clears API caches and Room, and sets the new tenant. If access is lost later, the app returns to the home organization. The tenant list and your own avatar use the home tenant. Guest chats, photos and the region use the active tenant.
+
 **Session lifecycle**: Hilt-scoped ViewModels survive logout (scoped to Activity, not Compose). Each ViewModel observes `AuthManager.onSessionStart()` (a `Flow` that emits on login after logout) to reinitialize. `ChatsViewModel` also handles logout teardown (cancel polling, stop Trouter). `AuthViewModel.logout()` orchestrates cleanup: clear Room DB + disk cache on IO, then clear API client state + memory cache, then reset auth.
 
 ## Key Conventions
