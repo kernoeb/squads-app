@@ -292,10 +292,17 @@ class TeamsApiClient
                 return mock
             }
             val json = JSONObject(graphGet("https://graph.microsoft.com/v1.0/me?\$select=id,displayName,mail,jobTitle"))
-            val id = json.str("id")
-            _myUserId.value = id
+            val effectiveId =
+                if (authManager.activeTenantId.value != null) {
+                    authManager.activeTenantUserId.value
+                        ?: extractClaimFromJwt(getToken(SCOPE_CHATSVCAGG), "oid")
+                        ?: json.str("id")
+                } else {
+                    json.str("id")
+                }
+            _myUserId.value = effectiveId
             return UserProfile(
-                id = id,
+                id = effectiveId,
                 displayName = json.str("displayName", "User"),
                 email = json.str("mail"),
                 jobTitle = json.str("jobTitle").ifEmpty { null },
@@ -393,14 +400,25 @@ class TeamsApiClient
         }
 
         private suspend fun getMyUserId(): String {
+            authManager.activeTenantUserId.value?.let {
+                _myUserId.value = it
+                return it
+            }
             _myUserId.value?.let { return it }
+            if (authManager.activeTenantId.value != null) {
+                val oid = extractClaimFromJwt(getToken(SCOPE_CHATSVCAGG), "oid")
+                if (!oid.isNullOrBlank()) {
+                    _myUserId.value = oid
+                    return oid
+                }
+            }
             return getMe().id.also { _myUserId.value = it }
         }
 
         private suspend fun resolveUserName(userId: String): String? {
             userNameCache[userId]?.let { return it }
             return try {
-                val json = JSONObject(graphGet("https://graph.microsoft.com/v1.0/users/$userId?\$select=displayName"))
+                val json = JSONObject(authenticatedGet("https://graph.microsoft.com/v1.0/users/$userId?\$select=displayName", SCOPE_GRAPH))
                 json.str("displayName").ifEmpty { null }?.also { userNameCache[userId] = it }
             } catch (e: Exception) {
                 Log.d(TAG, "Failed to resolve user name: $userId", e)
@@ -1127,12 +1145,17 @@ class TeamsApiClient
             cachedTenantId = extractTenantIdFromJwt(token)
         }
 
-        private fun extractTenantIdFromJwt(token: String): String? {
+        private fun extractTenantIdFromJwt(token: String): String? = extractClaimFromJwt(token, "tid")
+
+        private fun extractClaimFromJwt(
+            token: String,
+            claim: String,
+        ): String? {
             val parts = token.split(".")
             if (parts.size != 3) return null
             return try {
                 val payload = String(android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING))
-                JSONObject(payload).str("tid").takeIf { it.isNotEmpty() }
+                JSONObject(payload).str(claim).takeIf { it.isNotEmpty() }
             } catch (_: Exception) {
                 null
             }

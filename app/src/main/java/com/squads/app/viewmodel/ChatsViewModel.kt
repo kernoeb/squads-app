@@ -156,6 +156,11 @@ class ChatsViewModel
                     }
             }
             viewModelScope.launch {
+                authManager.tenantSwitchStarted.collect {
+                    teardown()
+                }
+            }
+            viewModelScope.launch {
                 authManager.tenantSwitchVersion
                     .drop(1)
                     .collect {

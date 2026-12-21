@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import javax.inject.Inject
 
 @HiltViewModel
@@ -145,7 +146,7 @@ class AuthViewModel
 
                 _isSwitchingTenant.value = true
                 try {
-                    applyTenantSwitch(targetId, tenant.name)
+                    applyTenantSwitch(targetId, tenant.name, tenant.userId)
                 } catch (e: Exception) {
                     Log.w("AuthViewModel", "Switch tenant failed: ${e.javaClass.simpleName}")
                     apiClient.activate()
@@ -162,7 +163,7 @@ class AuthViewModel
             _isSwitchingTenant.value = true
             try {
                 val homeName = resolveHomeTenant(_tenants.value)?.name
-                applyTenantSwitch(targetId = null, tenantName = homeName)
+                applyTenantSwitch(targetId = null, tenantName = homeName, userId = null)
                 _tenantError.value = "Lost access to that organization. Returned to your home organization."
             } catch (e: Exception) {
                 Log.w("AuthViewModel", "Fallback to home tenant failed: ${e.javaClass.simpleName}")
@@ -175,8 +176,11 @@ class AuthViewModel
         private suspend fun applyTenantSwitch(
             targetId: String?,
             tenantName: String?,
+            userId: String?,
         ) {
-            // Stop Trouter and block in-flight API polls before wiping Room/caches.
+            // Cancel in-flight ViewModel polls and Trouter before wiping Room/caches.
+            authManager.notifyTenantSwitchStarting()
+            yield()
             trouterClient.stop()
             apiClient.clearForTenantSwitch()
             withContext(Dispatchers.IO) {
@@ -184,7 +188,7 @@ class AuthViewModel
             }
             imageLoader.memoryCache?.clear()
             apiClient.activate()
-            authManager.setActiveTenant(targetId, tenantName)
+            authManager.setActiveTenant(targetId, tenantName, userId)
         }
 
         fun clearTenantError() {
