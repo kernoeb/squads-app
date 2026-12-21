@@ -8,7 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +38,7 @@ private const val SCOPE_CHATSVCAGG = "https://chatsvcagg.teams.microsoft.com/.de
 private const val SCOPE_IC3 = "https://ic3.teams.office.com/.default"
 private const val SCOPE_PRESENCE = "https://presence.teams.microsoft.com/.default"
 private const val SCOPE_SUBSTRATE = "https://substrate.office.com/.default"
+private const val SCOPE_SPACES = "https://api.spaces.skype.com/.default"
 private val FRACTIONAL_SECONDS_REGEX = Regex("(\\.\\d{3})\\d+")
 
 const val USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0"
@@ -65,6 +68,12 @@ class TeamsApiClient
         private val _myUserId = MutableStateFlow<String?>(null)
         val myUserId: StateFlow<String?> = _myUserId
 
+        private val _homeUserId = MutableStateFlow<String?>(null)
+        val homeUserId: StateFlow<String?> = _homeUserId
+
+        private val _guestTenantRevoked = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val guestTenantRevoked: SharedFlow<Unit> = _guestTenantRevoked
+
         private var cachedUserDetails: Pair<List<ChatConversation>, List<Team>>? = null
         private var cacheTimestamp = 0L
         private val botIconCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -72,11 +81,15 @@ class TeamsApiClient
 
         // ─── Token management ────────────────────────────────────────
 
-        private suspend fun getToken(scope: String): String =
+        private suspend fun getToken(
+            scope: String,
+            tenantOverride: String? = authManager.activeTenantId.value,
+        ): String =
             tokenMutex.withLock {
                 if (!active) throw SessionExpiredException()
 
-                val cached = tokenCache[scope]
+                val cacheKey = if (tenantOverride != null) "$tenantOverride|$scope" else scope
+                val cached = tokenCache[cacheKey]
                 val now = System.currentTimeMillis() / 1000
                 if (cached != null && cached.second > now + 60) {
                     return@withLock cached.first
@@ -86,12 +99,14 @@ class TeamsApiClient
                     authManager.getRefreshToken()
                         ?: throw Exception("Not authenticated")
 
-                refreshAccessToken(refreshToken, scope)
+                refreshAccessToken(refreshToken, scope, tenantOverride, cacheKey)
             }
 
         private suspend fun refreshAccessToken(
             refreshToken: String,
             scope: String,
+            tenantId: String? = null,
+            cacheKey: String = scope,
         ): String {
             val body =
                 buildString {
@@ -108,7 +123,7 @@ class TeamsApiClient
             val json =
                 try {
                     httpPost(
-                        url = OAuthConfig.tokenV2Url(),
+                        url = OAuthConfig.tokenV2Url(tenantId),
                         body = body,
                         contentType = "application/x-www-form-urlencoded",
                         headers = mapOf("Origin" to "https://teams.microsoft.com"),
@@ -118,10 +133,19 @@ class TeamsApiClient
                     val invalidGrant =
                         (e as? HttpException)?.errorCode == "invalid_grant" ||
                             e.message?.contains("invalid_grant") == true
+                    // If a secondary/guest organization refuses the refresh token, verify the home session
+                    // before deciding whether to fall back to the home org or sign out.
+                    if (tenantId != null && invalidGrant) {
+                        refreshAccessToken(refreshToken, SCOPE_GRAPH, null, SCOPE_GRAPH)
+                        if (tenantId == authManager.activeTenantId.value) {
+                            _guestTenantRevoked.tryEmit(Unit)
+                        }
+                        throw TenantAccessException("Organization access denied", e)
+                    }
                     // The search service may refuse a sign-in that still works elsewhere. A Graph token
                     // tells the two apart: it signs the user out only if the sign-in is revoked.
                     if (invalidGrant && scope == SCOPE_SUBSTRATE) {
-                        refreshAccessToken(refreshToken, SCOPE_GRAPH)
+                        refreshAccessToken(refreshToken, SCOPE_GRAPH, null, SCOPE_GRAPH)
                         throw e
                     }
                     if (invalidGrant) {
@@ -135,9 +159,35 @@ class TeamsApiClient
 
             val accessToken = json.getString("access_token")
             val expiresIn = json.optLong("expires_in", 3600)
-            tokenCache[scope] = accessToken to (System.currentTimeMillis() / 1000 + expiresIn)
-            ensureTenantId(accessToken)
+            tokenCache[cacheKey] = accessToken to (System.currentTimeMillis() / 1000 + expiresIn)
+            if (tenantId == null) {
+                extractTenantIdFromJwt(accessToken)?.let { authManager.setHomeTenantId(it) }
+            }
+            if (active && tenantId == authManager.activeTenantId.value) {
+                ensureTenantId(accessToken)
+            }
             return accessToken
+        }
+
+        /** Lists all organizations (home + guest tenants) this account belongs to. */
+        suspend fun listTenants(): List<TeamsTenant> {
+            if (isDemoMode) {
+                return listOf(
+                    TeamsTenant(id = "demo-home", name = "Contoso (Home)", isGuest = false),
+                    TeamsTenant(id = "demo-guest", name = "Fabrikam Partner", isGuest = true),
+                )
+            }
+            val homeSpacesToken = getToken(SCOPE_SPACES, tenantOverride = null)
+            val mtRegion = regionConfig.homeRegion ?: regionConfig.region ?: RegionConfig.DEFAULT
+            val url = "https://teams.cloud.microsoft/api/mt/$mtRegion/beta/users/tenants"
+            val raw = httpGet(url, homeSpacesToken)
+            return TenantParser.parseTenants(raw)
+        }
+
+        /** Verifies that a refresh-token exchange succeeds for [tenantId] before wiping local caches. */
+        suspend fun verifyTenantAccess(tenantId: String?) {
+            if (isDemoMode) return
+            getToken(SCOPE_CHATSVCAGG, tenantOverride = tenantId)
         }
 
         // ─── HTTP helpers ────────────────────────────────────────────
@@ -203,15 +253,20 @@ class TeamsApiClient
             url: String,
             scope: String,
             headers: Map<String, String> = emptyMap(),
+            tenantOverride: String? = authManager.activeTenantId.value,
         ): String {
-            val token = getToken(scope)
+            val token = getToken(scope, tenantOverride)
             return httpGet(url, token, headers)
         }
 
+        /**
+         * Graph calls (mail, calendar, calendar sync, profile) stay pinned to the home tenant,
+         * since B2B guest accounts typically have no mailbox or calendar in external organizations.
+         */
         internal suspend fun graphGet(
             path: String,
             headers: Map<String, String> = emptyMap(),
-        ) = authenticatedGet(path, SCOPE_GRAPH, headers)
+        ) = authenticatedGet(path, SCOPE_GRAPH, headers, tenantOverride = null)
 
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
@@ -225,7 +280,11 @@ class TeamsApiClient
                 null
             } else {
                 when (TokenScopeResolver.resolve(url)) {
-                    TokenScope.GRAPH -> getToken(SCOPE_GRAPH)
+                    TokenScope.GRAPH -> {
+                        val homeId = _homeUserId.value
+                        val isOwnHomePhoto = homeId != null && url.contains("/users/$homeId/", ignoreCase = true)
+                        if (isOwnHomePhoto) getToken(SCOPE_GRAPH, tenantOverride = null) else getToken(SCOPE_GRAPH)
+                    }
                     TokenScope.IC3 -> getToken(SCOPE_IC3)
                     null -> null
                 }
@@ -237,13 +296,23 @@ class TeamsApiClient
             if (isDemoMode) {
                 val mock = mockRepository.getMe()
                 _myUserId.value = mock.id
+                _homeUserId.value = mock.id
                 return mock
             }
             val json = JSONObject(graphGet("https://graph.microsoft.com/v1.0/me?\$select=id,displayName,mail,jobTitle"))
-            val id = json.str("id")
-            _myUserId.value = id
+            val homeId = json.str("id")
+            if (homeId.isNotEmpty()) _homeUserId.value = homeId
+            val effectiveId =
+                if (authManager.activeTenantId.value != null) {
+                    authManager.activeTenantUserId.value
+                        ?: extractClaimFromJwt(getToken(SCOPE_CHATSVCAGG), "oid")
+                        ?: homeId
+                } else {
+                    homeId
+                }
+            _myUserId.value = effectiveId
             return UserProfile(
-                id = id,
+                id = effectiveId,
                 displayName = json.str("displayName", "User"),
                 email = json.str("mail"),
                 jobTitle = json.str("jobTitle").ifEmpty { null },
@@ -341,14 +410,25 @@ class TeamsApiClient
         }
 
         private suspend fun getMyUserId(): String {
+            authManager.activeTenantUserId.value?.let {
+                _myUserId.value = it
+                return it
+            }
             _myUserId.value?.let { return it }
+            if (authManager.activeTenantId.value != null) {
+                val oid = extractClaimFromJwt(getToken(SCOPE_CHATSVCAGG), "oid")
+                if (!oid.isNullOrBlank()) {
+                    _myUserId.value = oid
+                    return oid
+                }
+            }
             return getMe().id.also { _myUserId.value = it }
         }
 
         private suspend fun resolveUserName(userId: String): String? {
             userNameCache[userId]?.let { return it }
             return try {
-                val json = JSONObject(graphGet("https://graph.microsoft.com/v1.0/users/$userId?\$select=displayName"))
+                val json = JSONObject(authenticatedGet("https://graph.microsoft.com/v1.0/users/$userId?\$select=displayName", SCOPE_GRAPH))
                 json.str("displayName").ifEmpty { null }?.also { userNameCache[userId] = it }
             } catch (e: Exception) {
                 Log.d(TAG, "Failed to resolve user name: $userId", e)
@@ -409,8 +489,9 @@ class TeamsApiClient
 
         private suspend fun discoverRegion() {
             if (regionConfig.isResolved) return
+            val tenantAtStart = authManager.activeTenantId.value
             try {
-                val token = getToken(SCOPE_CHATSVCAGG)
+                val token = getToken(SCOPE_CHATSVCAGG, tenantOverride = tenantAtStart)
                 val noRedirectClient = httpClient.newBuilder().followRedirects(false).build()
                 val request =
                     Request
@@ -421,18 +502,29 @@ class TeamsApiClient
                         .build()
                 withContext(Dispatchers.IO) {
                     noRedirectClient.newCall(request).execute().use { response ->
+                        if (!active || authManager.activeTenantId.value != tenantAtStart) {
+                            throw SessionExpiredException()
+                        }
                         val location = response.header("Location")
                         if (response.isRedirect && location != null) {
-                            RegionConfig.extractRegionFromUrl(location)?.let { regionConfig.setRegion(it) }
+                            RegionConfig.extractRegionFromUrl(location)?.let { resolved ->
+                                regionConfig.setRegion(resolved)
+                                if (tenantAtStart == null) regionConfig.setHomeRegion(resolved)
+                            }
                         }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SessionExpiredException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Region discovery failed", e)
             }
-            if (!regionConfig.isResolved) regionConfig.setRegion(RegionConfig.DEFAULT)
+            if (active && authManager.activeTenantId.value == tenantAtStart && !regionConfig.isResolved) {
+                regionConfig.setRegion(RegionConfig.DEFAULT)
+                if (tenantAtStart == null) regionConfig.setHomeRegion(RegionConfig.DEFAULT)
+            }
         }
 
         /**
@@ -498,6 +590,23 @@ class TeamsApiClient
         @Volatile
         private var active = true
 
+        /**
+         * Blocks in-flight polls and clears tenant-scoped caches before wiping Room on org switch.
+         * Call [activate] once the new tenant is set.
+         */
+        fun clearForTenantSwitch() {
+            active = false
+            tokenCache.clear()
+            userNameCache.clear()
+            botIconCache.clear()
+            resolvedBotGroups.clear()
+            cachedTenantId = null
+            _myUserId.value = null
+            regionConfig.clearActiveRegion()
+            invalidateCache()
+            HtmlParser.clearCache()
+        }
+
         fun clearAll() {
             active = false
             tokenCache.clear()
@@ -506,6 +615,7 @@ class TeamsApiClient
             resolvedBotGroups.clear()
             cachedTenantId = null
             _myUserId.value = null
+            _homeUserId.value = null
             regionConfig.clear()
             invalidateCache()
             HtmlParser.clearCache()
@@ -1043,15 +1153,30 @@ class TeamsApiClient
 
         private fun ensureTenantId(token: String) {
             if (cachedTenantId != null) return
+            cachedTenantId = extractTenantIdFromJwt(token)
+        }
+
+        private fun extractTenantIdFromJwt(token: String): String? = extractClaimFromJwt(token, "tid")
+
+        private fun extractClaimFromJwt(
+            token: String,
+            claim: String,
+        ): String? {
             val parts = token.split(".")
-            if (parts.size != 3) return
-            try {
+            if (parts.size != 3) return null
+            return try {
                 val payload = String(android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING))
-                cachedTenantId = JSONObject(payload).str("tid").takeIf { it.isNotEmpty() }
+                JSONObject(payload).str(claim).takeIf { it.isNotEmpty() }
             } catch (_: Exception) {
+                null
             }
         }
     }
+
+class TenantAccessException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** Parse Teams/Graph API timestamps (ISO-8601, local, or epoch millis) to LocalDateTime. */
 fun parseTimestamp(ts: String): LocalDateTime {

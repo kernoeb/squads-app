@@ -17,6 +17,10 @@ class RegionConfig
         var region: String? = prefs.getString("region", null)
             private set
 
+        @Volatile
+        var homeRegion: String? = prefs.getString("home_region", null)
+            private set
+
         val isResolved: Boolean get() = region != null
 
         fun setRegion(value: String) {
@@ -24,8 +28,20 @@ class RegionConfig
             prefs.edit { putString("region", value) }
         }
 
+        fun setHomeRegion(value: String) {
+            homeRegion = value
+            prefs.edit { putString("home_region", value) }
+        }
+
+        /** Clears the active tenant's region on org switch while preserving [homeRegion] for tenant listing. */
+        fun clearActiveRegion() {
+            region = null
+            prefs.edit { remove("region") }
+        }
+
         fun clear() {
             region = null
+            homeRegion = null
             prefs.edit { clear() }
         }
 

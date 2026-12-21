@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.Avatar
+import com.squads.app.ui.components.TenantRow
 import com.squads.app.viewmodel.AuthViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,8 +40,12 @@ fun ProfileScreen(
     onBack: () -> Unit,
 ) {
     val userName by authViewModel.userName.collectAsState()
+    val homeUserId by authViewModel.homeUserId.collectAsState()
     val myUserId by authViewModel.myUserId.collectAsState()
-    val photoUrl = myUserId?.let { graphProfilePhotoUrl(it) }
+    val tenants by authViewModel.tenants.collectAsState()
+    val activeTenantId by authViewModel.activeTenantId.collectAsState()
+    val homeTenantId by authViewModel.homeTenantId.collectAsState()
+    val photoUrl = (homeUserId ?: myUserId)?.let { graphProfilePhotoUrl(it) }
     val context = LocalContext.current
     val versionName = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
 
@@ -97,6 +102,28 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            if (tenants.isNotEmpty()) {
+                val effectiveActiveId = activeTenantId ?: homeTenantId ?: tenants.firstOrNull { !it.isGuest }?.id
+                Spacer(Modifier.height(24.dp))
+                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                    Text(
+                        "Organizations",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    tenants.forEach { tenant ->
+                        TenantRow(
+                            tenant = tenant,
+                            isSelected = tenant.id.equals(effectiveActiveId, ignoreCase = true),
+                            onClick = { authViewModel.switchTenant(tenant) },
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
+                    }
+                }
             }
 
             if (!authViewModel.isDemoMode) {

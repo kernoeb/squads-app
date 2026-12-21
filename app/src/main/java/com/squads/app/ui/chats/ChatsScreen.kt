@@ -46,6 +46,7 @@ import com.squads.app.ui.components.KeepAtTopOnPrepend
 import com.squads.app.ui.components.ListSkeleton
 import com.squads.app.ui.components.ScreenHeader
 import com.squads.app.ui.components.ScrollToTopOnTabReselect
+import com.squads.app.ui.components.TenantSwitcherChip
 import com.squads.app.ui.components.UnreadBadge
 import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.navigation.ChatsList
@@ -55,6 +56,9 @@ import com.squads.app.viewmodel.ChatsViewModel
 @Composable
 fun ChatsScreen(
     viewModel: ChatsViewModel = hiltViewModel(),
+    activeTenantName: String? = null,
+    hasMultipleTenants: Boolean = false,
+    onOpenTenantSwitcher: () -> Unit = {},
     onChatClick: (ChatConversation) -> Unit = {},
     onProfileClick: () -> Unit = {},
 ) {
@@ -77,13 +81,22 @@ fun ChatsScreen(
         scrolled = listState.canScrollBackward,
         header = {
             ScreenHeader("Chats") {
-                // The 48dp touch area pads the icon by 12dp: shift it so the icon lines up with the title margin.
-                IconButton(onClick = onProfileClick, modifier = Modifier.offset(x = 12.dp)) {
-                    Icon(
-                        Icons.Outlined.Settings,
-                        contentDescription = "Settings",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasMultipleTenants && !activeTenantName.isNullOrBlank()) {
+                        TenantSwitcherChip(
+                            tenantName = activeTenantName,
+                            onClick = onOpenTenantSwitcher,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    // The 48dp touch area pads the icon by 12dp: shift it so the icon lines up with the title margin.
+                    IconButton(onClick = onProfileClick, modifier = Modifier.offset(x = 12.dp)) {
+                        Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         },

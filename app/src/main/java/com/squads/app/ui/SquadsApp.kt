@@ -31,10 +31,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.NavKey
@@ -48,6 +52,7 @@ import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.LoadingScreen
 import com.squads.app.ui.components.LocalIsOnline
 import com.squads.app.ui.components.LocalTabReselects
+import com.squads.app.ui.components.TenantSwitcherSheet
 import com.squads.app.ui.mail.MailDetailScreen
 import com.squads.app.ui.mail.MailScreen
 import com.squads.app.ui.navigation.ChatDetail
@@ -110,8 +115,20 @@ fun SquadsApp(authViewModel: AuthViewModel = hiltViewModel()) {
     val isAuthenticated by authViewModel.isAuthenticated.collectAsState()
     val deviceCodeState by authViewModel.deviceCodeState.collectAsState()
     val isLoggingOut by authViewModel.isLoggingOut.collectAsState()
+    val isSwitchingTenant by authViewModel.isSwitchingTenant.collectAsState()
+    val tenantSwitchVersion by authViewModel.tenantSwitchVersion.collectAsState()
+    val tenantError by authViewModel.tenantError.collectAsState()
+    val context = LocalContext.current
 
-    if (isLoggingOut) {
+    LaunchedEffect(tenantError) {
+        val err = tenantError ?: return@LaunchedEffect
+        android.widget.Toast
+            .makeText(context, err, android.widget.Toast.LENGTH_LONG)
+            .show()
+        authViewModel.clearTenantError()
+    }
+
+    if (isLoggingOut || isSwitchingTenant) {
         LoadingScreen()
     } else if (!isAuthenticated) {
         LoginScreen(
@@ -122,7 +139,9 @@ fun SquadsApp(authViewModel: AuthViewModel = hiltViewModel()) {
             onReset = { authViewModel.resetState() },
         )
     } else {
-        MainApp(authViewModel = authViewModel)
+        key(tenantSwitchVersion) {
+            MainApp(authViewModel = authViewModel)
+        }
     }
 }
 
@@ -134,6 +153,11 @@ private fun MainApp(authViewModel: AuthViewModel) {
             topLevelRoutes = topLevelRoutes,
         )
     val navigator = remember { Navigator(navigationState) }
+    val tenants by authViewModel.tenants.collectAsState()
+    val activeTenantId by authViewModel.activeTenantId.collectAsState()
+    val homeTenantId by authViewModel.homeTenantId.collectAsState()
+    val activeTenantName by authViewModel.activeTenantName.collectAsState()
+    var showTenantSwitcher by remember { mutableStateOf(false) }
     val view = LocalView.current
     val hazeState = remember { HazeState() }
     val isOnline by authViewModel.isOnline.collectAsState()
@@ -198,6 +222,9 @@ private fun MainApp(authViewModel: AuthViewModel) {
                             val chatsViewModel: ChatsViewModel = hiltViewModel()
                             ChatsScreen(
                                 viewModel = chatsViewModel,
+                                activeTenantName = activeTenantName,
+                                hasMultipleTenants = tenants.size > 1,
+                                onOpenTenantSwitcher = { showTenantSwitcher = true },
                                 onChatClick = { chat ->
                                     navigator.navigate(ChatDetail(chatId = chat.id))
                                 },
@@ -331,6 +358,15 @@ private fun MainApp(authViewModel: AuthViewModel) {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+        if (showTenantSwitcher && tenants.isNotEmpty()) {
+            TenantSwitcherSheet(
+                tenants = tenants,
+                activeTenantId = activeTenantId,
+                homeTenantId = homeTenantId,
+                onSelect = { tenant -> authViewModel.switchTenant(tenant) },
+                onDismiss = { showTenantSwitcher = false },
+            )
         }
     }
 }

@@ -155,6 +155,18 @@ class ChatsViewModel
                         if (authenticated) reinitialize() else teardown()
                     }
             }
+            viewModelScope.launch {
+                authManager.tenantSwitchStarted.collect {
+                    teardown()
+                }
+            }
+            viewModelScope.launch {
+                authManager.tenantSwitchVersion
+                    .drop(1)
+                    .collect {
+                        if (authManager.isAuthenticated.value) reinitialize()
+                    }
+            }
         }
 
         private fun reinitialize() {
