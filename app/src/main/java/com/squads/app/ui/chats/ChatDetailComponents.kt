@@ -347,6 +347,7 @@ fun MessageRow(
                                     .fromHtml(block.html, Html.FROM_HTML_MODE_COMPACT)
                                     .withSafeLinks()
                                     .withListMarkers(markerWidthPx = with(density) { 22.dp.roundToPx() })
+                                    .withParagraphGaps(gapPx = with(density) { 6.dp.roundToPx() })
                                     .withQuoteBars(
                                         color = quoteBarColorArgb,
                                         barWidthPx = with(density) { 3.dp.toPx() },
@@ -359,6 +360,8 @@ fun MessageRow(
                                     setTextColor(textColorArgb)
                                     setLinkTextColor(linkColorArgb)
                                     textSize = 15f
+                                    // Close to the line height of Teams, which reads less cramped.
+                                    setLineSpacing(0f, 1.15f)
                                     movementMethod = LinkMovementMethod.getInstance()
                                 }
                             },

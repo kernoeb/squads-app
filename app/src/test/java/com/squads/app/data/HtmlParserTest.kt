@@ -243,7 +243,14 @@ class HtmlParserTest {
             """<blockquote itemtype="http://schema.skype.com/Reply"><strong>Bob</strong><p itemprop="preview">Hi</p></blockquote>""" +
                 """<blockquote><p>Quoted</p></blockquote><p>Answer</p>"""
         val blocks = HtmlParser.parseContentBlocks(html)
-        assertEquals(listOf(ContentBlock.Text("<blockquote><p>Quoted</p></blockquote><p>Answer</p>")), blocks)
+        val m = PARAGRAPH_END_MARK
+        assertEquals(listOf(ContentBlock.Text("<blockquote><p>Quoted$m</p></blockquote><p>Answer$m</p>")), blocks)
+    }
+
+    @Test
+    fun `parseContentBlocks marks the end of each paragraph with text`() {
+        val text = (HtmlParser.parseContentBlocks("<p>One</p><p>&nbsp;</p><p>Two</p>").single() as ContentBlock.Text).html
+        assertEquals("<p>One$PARAGRAPH_END_MARK</p><p>&nbsp;</p><p>Two$PARAGRAPH_END_MARK</p>", text)
     }
 
     @Test

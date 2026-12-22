@@ -35,6 +35,9 @@ private val CLOSED_ENTITY = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-
 // Invisible separator after a list item's number, so the bubble can tell it from text the sender typed.
 const val LIST_NUMBER_MARK = '\u2063'
 
+// Invisible mark at the end of each paragraph, where the bubble adds the small gap Teams shows.
+const val PARAGRAPH_END_MARK = '\u2064'
+
 // Teams marks reply quotes with this itemtype. A plain <blockquote> is a quote the
 // sender typed, and is part of the message.
 private const val REPLY_SELECTOR = "blockquote[itemtype=http://schema.skype.com/Reply]"
@@ -174,12 +177,13 @@ object HtmlParser {
         flattenTables(doc)
         keepFontSizes(doc)
         numberOrderedLists(doc)
+        markParagraphEnds(doc)
 
         val blocks = mutableListOf<ContentBlock>()
         val images = mutableListOf<String>()
 
         fun addText(body: Element) {
-            if (body.text().isNotBlank()) blocks.add(ContentBlock.Text(body.html().trim()))
+            if (body.text().replace(PARAGRAPH_END_MARK, ' ').isNotBlank()) blocks.add(ContentBlock.Text(body.html().trim()))
         }
 
         // Cut the tree at each image. Both sides keep the image's ancestors, so a link or
@@ -287,6 +291,13 @@ object HtmlParser {
                 }
             table.after("<div>$rows</div>")
             table.remove()
+        }
+    }
+
+    // Html.fromHtml puts no space between paragraphs. An empty paragraph is already a blank line.
+    private fun markParagraphEnds(doc: Document) {
+        for (p in doc.select("p")) {
+            if (p.text().isNotBlank()) p.appendChild(TextNode(PARAGRAPH_END_MARK.toString()))
         }
     }
 
