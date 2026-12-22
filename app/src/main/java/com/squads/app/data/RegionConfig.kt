@@ -64,6 +64,8 @@ class RegionConfig
 
         fun trouterDefaultUrl(): String = "wss://go-${regionCode()}.trouter.teams.microsoft.com/v4/c"
 
+        fun amsBase(): String = "https://${regionCode()}-api.asm.skype.com"
+
         private fun regionCode(): String =
             when (region) {
                 "amer" -> "us"

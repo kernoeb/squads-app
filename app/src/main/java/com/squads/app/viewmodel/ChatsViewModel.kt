@@ -1,11 +1,17 @@
 package com.squads.app.viewmodel
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.squads.app.auth.AuthManager
+import com.squads.app.data.AmsUploadedImage
 import com.squads.app.data.ChatConversation
+import com.squads.app.data.ChatMediaApi
 import com.squads.app.data.ChatMessage
+import com.squads.app.data.ChatMessageComposer
 import com.squads.app.data.EmojiManager
 import com.squads.app.data.HttpException
 import com.squads.app.data.NetworkMonitor
@@ -17,6 +23,7 @@ import com.squads.app.data.escapeForTeamsHtml
 import com.squads.app.data.repository.ChatRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -32,6 +39,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.random.Random
@@ -46,6 +54,7 @@ class ChatsViewModel
         private val trouterClient: TrouterClient,
         private val authManager: AuthManager,
         private val emojiManager: EmojiManager,
+        private val chatMediaApi: ChatMediaApi,
     ) : ViewModel() {
         private val _chats = MutableStateFlow<List<ChatConversation>>(emptyList())
 
@@ -92,6 +101,9 @@ class ChatsViewModel
         // A react, edit or delete the server refused, shown once as a toast.
         private val _actionError = MutableSharedFlow<String>(extraBufferCapacity = 1)
         val actionError: SharedFlow<String> = _actionError
+
+        private val _isUploadingImage = MutableStateFlow(false)
+        val isUploadingImage: StateFlow<Boolean> = _isUploadingImage
 
         // Message actions reach Teams in the order they were made: a quick add then take back must not arrive swapped.
         private val messageActionLock = Mutex()
@@ -724,6 +736,101 @@ class ChatsViewModel
                 }
             }
         }
+
+        fun sendMessageWithImages(
+            context: Context,
+            chatId: String,
+            content: String,
+            imageUris: List<Uri>,
+            replyTo: ChatMessage? = null,
+            onSent: () -> Unit = {},
+        ) {
+            if (chatId.isBlank() || (content.isBlank() && imageUris.isEmpty()) || _isUploadingImage.value) return
+            if (imageUris.isEmpty()) {
+                sendMessage(chatId, content, replyTo)
+                onSent()
+                return
+            }
+
+            val appContext = context.applicationContext
+            val senderObjectId = api.myUserId.value ?: ""
+            val senderDisplayName = myDisplayName ?: "You"
+
+            viewModelScope.launch {
+                _isUploadingImage.value = true
+                val uploaded = mutableListOf<AmsUploadedImage>()
+                try {
+                    for (uri in imageUris) {
+                        val (name, bytes) =
+                            withContext(Dispatchers.IO) {
+                                val fileName = queryDisplayName(appContext, uri) ?: "image.jpg"
+                                val data =
+                                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                        ?: throw IllegalStateException("Could not read image")
+                                fileName to data
+                            }
+                        uploaded += chatMediaApi.uploadImage(chatId, name, bytes)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Image upload failed: ${e.javaClass.simpleName}")
+                    _isUploadingImage.value = false
+                    _actionError.tryEmit("Could not upload image.")
+                    return@launch
+                }
+
+                val composed =
+                    ChatMessageComposer.compose(
+                        text = content,
+                        replyTo = replyTo,
+                        senderDisplayName = senderDisplayName,
+                        images = uploaded,
+                    )
+                val clientMessageId = Random.nextLong(1, Long.MAX_VALUE).toString()
+                val newMsg =
+                    ChatMessage(
+                        id = "$LOCAL_ID_PREFIX$clientMessageId",
+                        clientMessageId = clientMessageId,
+                        content = composed.plainText,
+                        contentHtml = composed.html,
+                        senderName = senderDisplayName,
+                        senderId = "me",
+                        senderObjectId = senderObjectId,
+                        timestamp = java.time.LocalDateTime.now(),
+                        isFromMe = true,
+                        imageUrls = composed.imageUrls,
+                        replyToName =
+                            replyTo?.let {
+                                if (it.isFromMe) senderDisplayName else it.senderName
+                            },
+                        replyToPreview = replyTo?.content?.take(200),
+                    )
+                _messages.value = _messages.value + newMsg
+                onSent()
+
+                try {
+                    chatRepository.insertLocalMessage(chatId, newMsg)
+                    api.sendHtmlMessage(chatId, composed.html, clientMessageId, composed.amsReferences)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Send image message failed, removing optimistic ${newMsg.id}", e)
+                    _messages.value = _messages.value.filterNot { it.id == newMsg.id }
+                    _actionError.tryEmit("Could not send message.")
+                } finally {
+                    _isUploadingImage.value = false
+                }
+            }
+        }
+
+        private fun queryDisplayName(
+            context: Context,
+            uri: Uri,
+        ): String? =
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull()
 
         fun toggleReaction(
             chatId: String,

@@ -64,6 +64,11 @@ class TeamsApiClient
             get() = authManager.isDemoMode
         private val tokenCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
         private val tokenMutex = Mutex()
+        private val skypeTokenMutex = Mutex()
+
+        @Volatile private var cachedSkypeToken: Pair<String, Long>? = null
+
+        @Volatile private var cachedAmsBase: String? = null
         private val userNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
         private val _myUserId = MutableStateFlow<String?>(null)
@@ -271,6 +276,92 @@ class TeamsApiClient
 
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
+
+        internal suspend fun getSkypeToken(forceRefresh: Boolean = false): String =
+            skypeTokenMutex.withLock {
+                if (!active) throw SessionExpiredException()
+                val now = System.currentTimeMillis() / 1000L
+                val existing = cachedSkypeToken
+                if (!forceRefresh && existing != null && existing.second > now + 120L) {
+                    return@withLock existing.first
+                }
+                val spacesToken = getToken(SCOPE_SPACES)
+                val raw =
+                    httpPostRaw(
+                        url = "https://teams.cloud.microsoft/api/authsvc/v1.0/authz",
+                        body = "",
+                        contentType = "application/json",
+                        token = spacesToken,
+                    )
+                val root = JSONObject(raw)
+                val tokens = root.optJSONObject("tokens")
+                val skypeToken = tokens?.optString("skypeToken", "")?.ifBlank { null }
+                val expiresIn = tokens?.optLong("expiresIn", 3000L) ?: 3000L
+                if (skypeToken != null) {
+                    cachedSkypeToken = skypeToken to ((System.currentTimeMillis() / 1000L) + expiresIn)
+                }
+                val ams =
+                    root
+                        .optJSONObject("regionGtms")
+                        ?.optString("ams", "")
+                        ?.trimEnd('/')
+                        ?.ifBlank { null }
+                if (ams != null && ams.startsWith("https://")) {
+                    cachedAmsBase = ams
+                }
+                cachedSkypeToken?.first ?: throw IllegalStateException("authz response missing skypeToken")
+            }
+
+        internal fun invalidateSkypeToken() {
+            cachedSkypeToken = null
+        }
+
+        internal fun resolvedAmsBase(): String = cachedAmsBase ?: regionConfig.amsBase()
+
+        internal suspend fun amsPostJson(
+            url: String,
+            jsonBody: String,
+            skypeToken: String,
+        ): Pair<Int, String> =
+            withContext(Dispatchers.IO) {
+                val requestBody = jsonBody.toRequestBody("application/json".toMediaType())
+                val request =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .post(requestBody)
+                        .header("Authorization", "skype_token $skypeToken")
+                        .header("x-ms-client-version", "1415/1.0.0.2018090100")
+                        .header("Accept", "application/json")
+                        .header("User-Agent", USER_AGENT)
+                        .build()
+                httpClient.newCall(request).execute().use { response ->
+                    response.code to response.body.string()
+                }
+            }
+
+        internal suspend fun amsPutBytes(
+            url: String,
+            bytes: ByteArray,
+            skypeToken: String,
+        ): Pair<Int, String> =
+            withContext(Dispatchers.IO) {
+                val requestBody = bytes.toRequestBody("application/octet-stream".toMediaType())
+                val builder =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .put(requestBody)
+                        .header("Authorization", "skype_token $skypeToken")
+                        .header("x-ms-client-version", "1415/1.0.0.2018090100")
+                        .header("User-Agent", USER_AGENT)
+                if (bytes.isNotEmpty()) {
+                    builder.header("Content-Range", "bytes 0-${bytes.size - 1}/${bytes.size}")
+                }
+                httpClient.newCall(builder.build()).execute().use { response ->
+                    response.code to response.body.string()
+                }
+            }
 
         /**
          * Token for [url], or null unless it is https on an allowlisted Microsoft host.
@@ -598,6 +689,8 @@ class TeamsApiClient
         fun clearForTenantSwitch() {
             active = false
             tokenCache.clear()
+            cachedSkypeToken = null
+            cachedAmsBase = null
             userNameCache.clear()
             botIconCache.clear()
             resolvedBotGroups.clear()
@@ -611,6 +704,8 @@ class TeamsApiClient
         fun clearAll() {
             active = false
             tokenCache.clear()
+            cachedSkypeToken = null
+            cachedAmsBase = null
             userNameCache.clear()
             botIconCache.clear()
             resolvedBotGroups.clear()
@@ -851,17 +946,25 @@ class TeamsApiClient
                 .mapNotNull { m ->
                     val rawHtml = m.contentHtml()
                     val parsed = HtmlParser.parseMessage(rawHtml)
-                    val fileImageUrls = parseFileAttachmentImages(m.optJSONObject("properties"))
+                    val props = m.optJSONObject("properties")
+                    val fileImageUrls = parseFileAttachmentImages(props)
+                    val (filePlain, fileHtml) = ChatMessageComposer.parseNonImageFiles(props, rawHtml)
+                    val combinedText =
+                        listOf(parsed.text, filePlain)
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n")
+                    val combinedHtml =
+                        if (fileHtml.isNotEmpty()) rawHtml + fileHtml else rawHtml
                     val allImageUrls = parsed.imageUrls + fileImageUrls
-                    if (parsed.text.isBlank() && allImageUrls.isEmpty()) return@mapNotNull null
+                    if (combinedText.isBlank() && allImageUrls.isEmpty()) return@mapNotNull null
 
                     val senderMri = stripSenderUrl(m.str("from"))
                     val senderObjId = senderMri.mriToObjectId()
 
                     ChatMessage(
                         id = m.optString("id", ""),
-                        content = parsed.text,
-                        contentHtml = rawHtml,
+                        content = combinedText,
+                        contentHtml = combinedHtml,
                         senderName = m.str("imdisplayname", "Unknown"),
                         senderId = senderMri,
                         senderObjectId = senderObjId,
@@ -1035,12 +1138,14 @@ class TeamsApiClient
             conversationId: String,
             html: String,
             clientMessageId: String,
-        ) = sendMessageInternal(conversationId, html, clientMessageId)
+            amsReferences: List<String> = emptyList(),
+        ) = sendMessageInternal(conversationId, html, clientMessageId, amsReferences)
 
         private suspend fun sendMessageInternal(
             conversationId: String,
             htmlContent: String,
             messageId: String,
+            amsReferences: List<String> = emptyList(),
         ) {
             if (isDemoMode) return
             val token = getToken(SCOPE_IC3)
@@ -1064,7 +1169,7 @@ class TeamsApiClient
                     put("call_id", "")
                     put("state", 0)
                     put("version", "0")
-                    put("amsreferences", JSONArray())
+                    put("amsreferences", JSONArray(amsReferences))
                     put(
                         "properties",
                         JSONObject().apply {

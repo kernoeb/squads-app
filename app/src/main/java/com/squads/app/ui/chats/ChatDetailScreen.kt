@@ -1,6 +1,10 @@
 package com.squads.app.ui.chats
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -11,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +34,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +45,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -77,6 +88,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +97,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import coil3.compose.AsyncImage
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.PresenceAvailability
@@ -127,7 +140,15 @@ fun ChatDetailScreen(
     val typingSenders by viewModel.typingSenders.collectAsState()
     val loadingOlder by viewModel.loadingOlder.collectAsState()
     val hasOlder by viewModel.hasOlder.collectAsState()
+    val isUploadingImage by viewModel.isUploadingImage.collectAsState()
     var inputText by remember { mutableStateOf("") }
+    var pendingImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val imagePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)) { uris ->
+            if (uris.isNotEmpty()) {
+                pendingImages = (pendingImages + uris).distinct().take(4)
+            }
+        }
     var fullscreenImageUrl by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val hazeState = remember { HazeState() }
@@ -489,14 +510,48 @@ fun ChatDetailScreen(
                 }
             }
 
+            if (pendingImages.isNotEmpty() && editing == null) {
+                PendingImageStrip(
+                    uris = pendingImages,
+                    enabled = !isUploadingImage,
+                    onRemove = { uri -> pendingImages = pendingImages.filterNot { it == uri } },
+                )
+            }
+
             MessageInput(
                 value = inputText,
                 onValueChange = { inputText = it },
+                onPickImage =
+                    if (editing == null && !isUploadingImage) {
+                        {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 onSend = {
                     val target = editing
                     if (target != null) {
                         viewModel.editMessage(chat?.id ?: "", target, inputText)
                         stopEditing()
+                    } else if (pendingImages.isNotEmpty()) {
+                        val imagesToSend = pendingImages
+                        val textToSend = inputText
+                        val replyTarget = replyingTo
+                        viewModel.sendMessageWithImages(
+                            context = context,
+                            chatId = chat?.id ?: "",
+                            content = textToSend,
+                            imageUris = imagesToSend,
+                            replyTo = replyTarget,
+                            onSent = {
+                                inputText = ""
+                                pendingImages = emptyList()
+                                replyingTo = null
+                            },
+                        )
                     } else if (inputText.isNotBlank()) {
                         viewModel.sendMessage(chat?.id ?: "", inputText, replyingTo)
                         inputText = ""
@@ -505,6 +560,8 @@ fun ChatDetailScreen(
                 },
                 hazeState = hazeState,
                 isEditing = editing != null,
+                canSend = (inputText.isNotBlank() || pendingImages.isNotEmpty()) && !isUploadingImage,
+                isUploading = isUploadingImage,
             )
         }
     }
@@ -581,12 +638,61 @@ fun ChatDetailScreen(
 }
 
 @Composable
+private fun PendingImageStrip(
+    uris: List<Uri>,
+    enabled: Boolean,
+    onRemove: (Uri) -> Unit,
+) {
+    LazyRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(uris, key = { it.toString() }) { uri ->
+            Box(modifier = Modifier.size(64.dp)) {
+                AsyncImage(
+                    model = uri,
+                    contentDescription = "Selected image",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                )
+                if (enabled) {
+                    IconButton(
+                        onClick = { onRemove(uri) },
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f)),
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove image",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MessageInput(
     value: String,
     onValueChange: (String) -> Unit,
+    onPickImage: (() -> Unit)?,
     onSend: () -> Unit,
     hazeState: HazeState,
     isEditing: Boolean = false,
+    canSend: Boolean = value.isNotBlank(),
+    isUploading: Boolean = false,
 ) {
     var field by remember { mutableStateOf(TextFieldValue(value)) }
     // Text set from outside, such as a message to edit, puts the cursor at its end.
@@ -602,6 +708,15 @@ private fun MessageInput(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onPickImage != null) {
+            IconButton(onClick = onPickImage) {
+                Icon(
+                    Icons.Default.Image,
+                    contentDescription = "Attach image",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         TextField(
             value = field,
             onValueChange = {
@@ -629,15 +744,15 @@ private fun MessageInput(
         )
         Spacer(Modifier.width(6.dp))
         SmallFloatingActionButton(
-            onClick = onSend,
+            onClick = { if (canSend) onSend() },
             containerColor =
-                if (value.isNotBlank()) {
+                if (canSend) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerHighest
                 },
             contentColor =
-                if (value.isNotBlank()) {
+                if (canSend) {
                     MaterialTheme.colorScheme.onPrimary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
@@ -649,11 +764,19 @@ private fun MessageInput(
                     pressedElevation = 0.dp,
                 ),
         ) {
-            Icon(
-                if (isEditing) Icons.Default.Check else Icons.AutoMirrored.Filled.Send,
-                contentDescription = if (isEditing) "Save" else "Send",
-                modifier = Modifier.size(18.dp),
-            )
+            if (isUploading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    if (isEditing) Icons.Default.Check else Icons.AutoMirrored.Filled.Send,
+                    contentDescription = if (isEditing) "Save" else "Send",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
