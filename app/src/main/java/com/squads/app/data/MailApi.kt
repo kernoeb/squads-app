@@ -154,8 +154,8 @@ class MailApi
                     if (attId.isBlank()) continue
                     val contentType = att.str("contentType", "application/octet-stream")
                     val size = att.optLong("size", 0L)
+                    // Some clients label body images application/octet-stream, so the type is not checked.
                     if (att.optBoolean("isInline") &&
-                        contentType.startsWith("image/") &&
                         size in 1..inlineBudget &&
                         referenced.isNotEmpty()
                     ) {
@@ -184,12 +184,13 @@ class MailApi
                             isInline = false,
                         )
                 }
+                // An image left unresolved (too large, or failed to load) stays a chip; a blank pixel avoids a broken icon.
                 val body =
-                    if (cidMap.isEmpty()) {
+                    if (referenced.isEmpty()) {
                         mail.body
                     } else {
                         CID_REGEX.replace(mail.body) { match ->
-                            cidMap[match.groupValues[1]] ?: match.value
+                            cidMap[match.groupValues[1]] ?: BLANK_IMAGE
                         }
                     }
                 return mail.copy(body = body, attachments = visibleAttachments)
@@ -224,6 +225,7 @@ class MailApi
 
             private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
             private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
+            private const val BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
             private val CID_REGEX = Regex("""cid:([^"'\s)]+)""", RegexOption.IGNORE_CASE)
             private val SEARCH_SPECIAL = Regex("""["\\]""")
             private const val SEARCH_FIELDS =

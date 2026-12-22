@@ -21,7 +21,11 @@ class MailApiTest {
     @Test
     fun `only referenced inline images are hidden from the attachment list`() =
         runBlocking {
-            val mail = MailApi.parseMailMessage(JSONObject()).copy(body = """<img src="cid:used">""")
+            val mail =
+                MailApi
+                    .parseMailMessage(
+                        JSONObject(),
+                    ).copy(body = """<img src="cid:used"><img src="cid:octet"><img src="cid:big">""")
 
             fun file(
                 id: String,
@@ -39,6 +43,7 @@ class MailApiTest {
                     .put(file("unused"))
                     .put(file("missing"))
                     .put(file("document", "application/pdf"))
+                    .put(file("octet-image", "application/octet-stream"))
                     .put(file("large", size = 100_000_000))
             val resolved =
                 MailApi.resolveAttachments(mail, attachments) { id ->
@@ -46,10 +51,16 @@ class MailApiTest {
                         "logo" -> JSONObject("""{"contentId":"used","contentBytes":"AQID"}""")
                         "unused" -> JSONObject("""{"contentId":"other","contentBytes":"BAUG"}""")
                         "missing" -> JSONObject()
+                        "document" -> JSONObject("""{"contentId":"pdf","contentBytes":"JVBE"}""")
+                        "octet-image" -> JSONObject("""{"contentId":"octet","contentBytes":"BwgJ"}""")
                         else -> throw AssertionError("Unexpected inline fetch: $id")
                     }
                 }
             assertTrue(resolved.body.contains("data:image/png;base64,AQID"))
+            // A body image is shown whatever its declared type.
+            assertTrue(resolved.body.contains("data:application/octet-stream;base64,BwgJ"))
+            // The image too large to inline stays a chip, and the body gets no broken cid: link.
+            assertFalse(resolved.body.contains("cid:"))
             assertEquals(listOf("unused", "missing", "document", "large"), resolved.attachments.map { it.id })
         }
 
