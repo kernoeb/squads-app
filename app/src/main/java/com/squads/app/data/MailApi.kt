@@ -50,8 +50,10 @@ class MailApi
                     "$base?\$top=$limit&\$orderby=receivedDateTime desc&\$select=$SEARCH_FIELDS"
                 }
             val page = JSONObject(api.graphGet(url))
-            val arr = page.optJSONArray("value") ?: JSONArray()
-            val next = page.optString("@odata.nextLink", "").takeIf { it.isNotEmpty() && isAllowedGraphUrl(it) }
+            // A malformed response must not look like an authoritative empty folder.
+            val arr = page.getJSONArray("value")
+            val next = page.optString("@odata.nextLink", "").takeIf { it.isNotEmpty() }
+            require(next == null || isAllowedGraphUrl(next)) { "Unexpected mail nextLink host" }
             return MailPage(
                 messages = arr.objects().map { parseMailMessage(it, folderId ?: "") },
                 nextLink = next,

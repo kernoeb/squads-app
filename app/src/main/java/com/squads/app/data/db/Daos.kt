@@ -64,6 +64,30 @@ interface MailDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMail(messages: List<MailMessageEntity>)
 
+    @Query(
+        """DELETE FROM mail WHERE folderId = :folderId
+           AND (:oldest IS NULL OR receivedDateTimeEpoch > :oldest)
+           AND id NOT IN (:ids)""",
+    )
+    suspend fun pruneMissingMail(
+        folderId: String,
+        oldest: Long?,
+        ids: List<String>,
+    )
+
+    @Transaction
+    suspend fun refreshFirstPage(
+        folderId: String,
+        messages: List<MailMessageEntity>,
+        hasMore: Boolean,
+    ) {
+        // A timestamp can span pages. Only a complete folder can safely drop ties and older rows.
+        if (hasMore && messages.isEmpty()) return
+        val oldest = if (hasMore) messages.minOf { it.receivedDateTimeEpoch } else null
+        pruneMissingMail(folderId, oldest, messages.map { it.id })
+        insertMail(messages)
+    }
+
     @Query("UPDATE mail SET isRead = :isRead WHERE id = :id")
     suspend fun updateReadStatus(
         id: String,

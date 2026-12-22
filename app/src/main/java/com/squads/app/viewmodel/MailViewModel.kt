@@ -96,12 +96,14 @@ class MailViewModel
         private val refreshes = LatestLoad(viewModelScope, _isLoading)
         private val pages = LatestLoad(viewModelScope, _isLoadingMore)
         private val movingIds = mutableSetOf<String>()
+        private var deletedItemsId: String? = null
         private val folderLoads = LatestLoad(viewModelScope, _foldersLoading)
 
         init {
             loadFolders()
             viewModelScope.launch {
                 authManager.onSessionStart().collect {
+                    deletedItemsId = null
                     pages.cancel()
                     refreshes.cancel()
                     nextPageLink = null
@@ -317,7 +319,7 @@ class MailViewModel
                     if (archive) {
                         mailRepository.moveMail(mail.id, "archive")
                         _statusMessage.tryEmit("Archived")
-                    } else if (mail.folderId == mailApi.wellKnownFolderId("deleteditems")) {
+                    } else if (mail.folderId == deletedItemsFolderId()) {
                         mailRepository.deleteMail(mail.id)
                         _statusMessage.tryEmit("Deleted permanently")
                     } else {
@@ -335,6 +337,9 @@ class MailViewModel
                 }
             }
         }
+
+        private suspend fun deletedItemsFolderId(): String =
+            deletedItemsId ?: mailApi.wellKnownFolderId("deleteditems").also { deletedItemsId = it }
 
         fun downloadAndOpenAttachment(
             context: Context,
