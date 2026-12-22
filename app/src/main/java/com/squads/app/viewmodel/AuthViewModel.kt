@@ -1,6 +1,7 @@
 package com.squads.app.viewmodel
 
 import android.app.Activity
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,7 +13,11 @@ import com.squads.app.data.TeamsTenant
 import com.squads.app.data.TrouterClient
 import com.squads.app.data.calendar.CalendarSyncScheduler
 import com.squads.app.data.db.SquadsDatabase
+import com.squads.app.data.push.ChatNotifier
+import com.squads.app.data.push.PushSettings
+import com.squads.app.data.push.TrouterPushService
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +33,7 @@ import javax.inject.Inject
 class AuthViewModel
     @Inject
     constructor(
+        @param:ApplicationContext private val appContext: Context,
         private val authManager: AuthManager,
         private val apiClient: TeamsApiClient,
         private val imageLoader: ImageLoader,
@@ -35,6 +41,8 @@ class AuthViewModel
         private val networkMonitor: NetworkMonitor,
         private val calendarSync: CalendarSyncScheduler,
         private val trouterClient: TrouterClient,
+        private val chatNotifier: ChatNotifier,
+        private val pushSettings: PushSettings,
     ) : ViewModel() {
         val isAuthenticated = authManager.isAuthenticated
         val userName = authManager.userName
@@ -87,6 +95,8 @@ class AuthViewModel
                 isAuthenticated.collectLatest { authenticated ->
                     if (!authenticated && !_isLoggingOut.value) {
                         _tenants.value = emptyList()
+                        TrouterPushService.stop(appContext)
+                        chatNotifier.cancelAll()
                         clearStoredData()
                     } else if (authenticated) {
                         loadTenants()
@@ -183,6 +193,7 @@ class AuthViewModel
             authManager.notifyTenantSwitchStarting()
             yield()
             trouterClient.stop()
+            chatNotifier.cancelAll()
             apiClient.clearForTenantSwitch()
             withContext(Dispatchers.IO) {
                 database.clearAllTables()
@@ -190,6 +201,9 @@ class AuthViewModel
             imageLoader.memoryCache?.clear()
             apiClient.activate()
             authManager.setActiveTenant(targetId, tenantName, userId)
+            if (pushSettings.enabled.value && !authManager.isDemoMode) {
+                TrouterPushService.start(appContext)
+            }
         }
 
         fun clearTenantError() {
@@ -201,6 +215,8 @@ class AuthViewModel
                 _isLoggingOut.value = true
                 try {
                     // End the session first: polling stops, so it cannot write chats after the wipe.
+                    TrouterPushService.stop(appContext)
+                    chatNotifier.cancelAll()
                     apiClient.clearAll()
                     authManager.logout()
                     clearStoredData()

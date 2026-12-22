@@ -364,6 +364,27 @@ class TeamsApiClient
             }
 
         /**
+         * Resolves the current user's object ID for the active tenant without requiring UI startup
+         * (used by background push to filter out own messages after boot or app update).
+         */
+        suspend fun resolveCurrentUserId(): String? {
+            _myUserId.value?.takeIf { it.isNotBlank() }?.let { return it }
+            if (isDemoMode) return null
+            if (authManager.activeTenantId.value != null) {
+                authManager.activeTenantUserId.value?.takeIf { it.isNotBlank() }?.let { id ->
+                    _myUserId.value = id
+                    return id
+                }
+            }
+            val oid =
+                runCatching { extractClaimFromJwt(getIc3Token(), "oid") }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            if (oid != null) _myUserId.value = oid
+            return oid
+        }
+
+        /**
          * Token for [url], or null unless it is https on an allowlisted Microsoft host.
          * Used by the Coil auth interceptor, so [url] may be attacker-controlled.
          */
