@@ -269,6 +269,90 @@ class TeamsApiClient
             headers: Map<String, String> = emptyMap(),
         ) = authenticatedGet(path, SCOPE_GRAPH, headers, tenantOverride = null)
 
+        internal suspend fun getHomeGraphToken(): String? = if (isDemoMode) null else getToken(SCOPE_GRAPH, tenantOverride = null)
+
+        internal suspend fun graphPost(
+            url: String,
+            bodyJson: String = "",
+            headers: Map<String, String> = emptyMap(),
+        ): String {
+            val token = getToken(SCOPE_GRAPH, tenantOverride = null)
+            return httpPostRaw(
+                url = url,
+                body = bodyJson,
+                contentType = "application/json",
+                headers = headers,
+                token = token,
+            )
+        }
+
+        internal suspend fun graphPatch(
+            url: String,
+            bodyJson: String,
+            headers: Map<String, String> = emptyMap(),
+        ): String =
+            withContext(Dispatchers.IO) {
+                val token = getToken(SCOPE_GRAPH, tenantOverride = null)
+                val requestBody = bodyJson.toRequestBody("application/json".toMediaType())
+                val builder =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .patch(requestBody)
+                        .header("Authorization", "Bearer $token")
+                        .header("User-Agent", USER_AGENT)
+                headers.forEach { (k, v) -> builder.header(k, v) }
+                httpClient.newCall(builder.build()).execute().use { response ->
+                    val responseBody = response.body.string()
+                    if (!response.isSuccessful) {
+                        throw HttpException.fromResponse(response.code, responseBody)
+                    }
+                    responseBody
+                }
+            }
+
+        internal suspend fun graphDelete(
+            url: String,
+            headers: Map<String, String> = emptyMap(),
+        ) = withContext(Dispatchers.IO) {
+            val token = getToken(SCOPE_GRAPH, tenantOverride = null)
+            val builder =
+                Request
+                    .Builder()
+                    .url(url)
+                    .delete()
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", USER_AGENT)
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            httpClient.newCall(builder.build()).execute().use { response ->
+                val responseBody = response.body.string()
+                if (!response.isSuccessful) {
+                    throw HttpException.fromResponse(response.code, responseBody)
+                }
+            }
+        }
+
+        internal suspend fun graphGetBytes(
+            url: String,
+            headers: Map<String, String> = emptyMap(),
+        ): ByteArray =
+            withContext(Dispatchers.IO) {
+                val token = getToken(SCOPE_GRAPH, tenantOverride = null)
+                val builder =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .header("Authorization", "Bearer $token")
+                        .header("User-Agent", USER_AGENT)
+                headers.forEach { (k, v) -> builder.header(k, v) }
+                httpClient.newCall(builder.build()).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw HttpException.fromResponse(response.code, response.body.string())
+                    }
+                    response.body.bytes()
+                }
+            }
+
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
 

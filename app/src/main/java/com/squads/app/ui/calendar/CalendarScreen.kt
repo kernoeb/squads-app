@@ -22,9 +22,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Videocam
@@ -35,9 +38,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -52,6 +58,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.squads.app.data.CalendarEvent
+import com.squads.app.data.EventResponse
 import com.squads.app.data.toTimeString
 import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassHeaderScaffold
@@ -73,6 +80,14 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
     val weekOffset by viewModel.weekOffset.collectAsState()
     val selectedEvent by viewModel.selectedEvent.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val isResponding by viewModel.isResponding.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.statusMessage.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.onAppResumed()
@@ -81,92 +96,103 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
     // Each day or week opens at the top, not where the previous one was scrolled to.
     val listState = key(showWeek, weekOffset) { rememberLazyListState() }
     ScrollToTopOnTabReselect(CalendarRoute, listState)
+    val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    GlassHeaderScaffold(
-        scrolled = listState.canScrollBackward,
-        header = {
-            ScreenHeader("Calendar") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !showWeek,
-                        onClick = { if (showWeek) viewModel.toggleWeekView() },
-                        label = { Text("Today") },
-                    )
-                    FilterChip(
-                        selected = showWeek,
-                        onClick = { if (!showWeek) viewModel.toggleWeekView() },
-                        label = { Text("Week") },
-                    )
-                }
-            }
-
-            if (showWeek) {
-                val weekStart by viewModel.weekStartDate.collectAsState()
-                val weekLabel =
-                    remember(weekStart) {
-                        val formatter = DateTimeFormatter.ofPattern("MMM d")
-                        "${weekStart.format(formatter)} - ${weekStart.plusDays(6).format(formatter)}"
-                    }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { viewModel.previousWeek() }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous week")
-                    }
-                    Text(
-                        weekLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    IconButton(onClick = { viewModel.nextWeek() }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next week")
-                    }
-                }
-            }
-        },
-    ) { padding ->
-        val systemNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val bottomPadding = BottomNavHeight + systemNavInset
-        val topPadding = padding.calculateTopPadding()
-
-        if (isLoading && events.isEmpty()) {
-            LoadingScreen(Modifier.padding(top = topPadding, bottom = bottomPadding))
-        } else if (events.isEmpty()) {
-            EmptyScreen(
-                title = if (showWeek) "No events this week" else "No events today",
-                subtitle = "Your schedule is clear!",
-                icon = Icons.Default.CalendarMonth,
-                modifier = Modifier.padding(top = topPadding, bottom = bottomPadding),
-            )
-        } else {
-            val grouped = remember(events) { events.groupBy { it.startTime.toLocalDate() } }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
-            ) {
-                grouped.forEach { (date, dayEvents) ->
-                    item(contentType = "dateHeader") {
-                        Text(
-                            text = date.format(DAY_HEADER_FORMATTER),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+    Box(modifier = Modifier.fillMaxSize()) {
+        GlassHeaderScaffold(
+            scrolled = listState.canScrollBackward,
+            header = {
+                ScreenHeader("Calendar") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !showWeek,
+                            onClick = { if (showWeek) viewModel.toggleWeekView() },
+                            label = { Text("Today") },
+                        )
+                        FilterChip(
+                            selected = showWeek,
+                            onClick = { if (!showWeek) viewModel.toggleWeekView() },
+                            label = { Text("Week") },
                         )
                     }
-                    items(dayEvents, key = { it.id }, contentType = { "event" }) { event ->
-                        EventCard(event = event, onClick = { viewModel.selectEvent(event) })
+                }
+
+                if (showWeek) {
+                    val weekStart by viewModel.weekStartDate.collectAsState()
+                    val weekLabel =
+                        remember(weekStart) {
+                            val formatter = DateTimeFormatter.ofPattern("MMM d")
+                            "${weekStart.format(formatter)} - ${weekStart.plusDays(6).format(formatter)}"
+                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { viewModel.previousWeek() }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous week")
+                        }
+                        Text(
+                            weekLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        IconButton(onClick = { viewModel.nextWeek() }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next week")
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            val bottomPadding = BottomNavHeight + systemNavInset
+            val topPadding = padding.calculateTopPadding()
+
+            if (isLoading && events.isEmpty()) {
+                LoadingScreen(Modifier.padding(top = topPadding, bottom = bottomPadding))
+            } else if (events.isEmpty()) {
+                EmptyScreen(
+                    title = if (showWeek) "No events this week" else "No events today",
+                    subtitle = "Your schedule is clear!",
+                    icon = Icons.Default.CalendarMonth,
+                    modifier = Modifier.padding(top = topPadding, bottom = bottomPadding),
+                )
+            } else {
+                val grouped = remember(events) { events.groupBy { it.startTime.toLocalDate() } }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
+                ) {
+                    grouped.forEach { (date, dayEvents) ->
+                        item(contentType = "dateHeader") {
+                            Text(
+                                text = date.format(DAY_HEADER_FORMATTER),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            )
+                        }
+                        items(dayEvents, key = { it.id }, contentType = { "event" }) { event ->
+                            EventCard(event = event, onClick = { viewModel.selectEvent(event) })
+                        }
                     }
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = BottomNavHeight + systemNavInset + 8.dp),
+        )
     }
 
     // Event detail bottom sheet
     if (selectedEvent != null) {
+        val event = selectedEvent!!
         ModalBottomSheet(
             onDismissRequest = { viewModel.dismissEvent() },
             sheetState =
@@ -175,7 +201,11 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                     enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
                 ),
         ) {
-            EventDetailSheet(event = selectedEvent!!)
+            EventDetailSheet(
+                event = event,
+                isResponding = isResponding,
+                onRespond = { response -> viewModel.respondToEvent(event, response) },
+            )
         }
     }
 }
@@ -278,7 +308,11 @@ private fun EventCard(
 }
 
 @Composable
-private fun EventDetailSheet(event: CalendarEvent) {
+private fun EventDetailSheet(
+    event: CalendarEvent,
+    isResponding: Boolean = false,
+    onRespond: (EventResponse) -> Unit = {},
+) {
     Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
         Text(
             event.subject,
@@ -291,6 +325,41 @@ private fun EventDetailSheet(event: CalendarEvent) {
         DetailRow(Icons.Default.Schedule, "${event.startTime.toTimeString()} - ${event.endTime.toTimeString()}")
         if (event.location != null) DetailRow(Icons.Default.LocationOn, event.location)
         if (event.isOnlineMeeting) DetailRow(Icons.Default.Videocam, "Join online meeting")
+
+        if (event.responseStatus != "organizer") {
+            Spacer(Modifier.height(16.dp))
+            Text("RSVP", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = event.responseStatus == "accepted",
+                    enabled = !isResponding,
+                    onClick = { onRespond(EventResponse.ACCEPT) },
+                    leadingIcon = { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Accept") },
+                )
+                FilterChip(
+                    selected = event.responseStatus == "tentative",
+                    enabled = !isResponding,
+                    onClick = { onRespond(EventResponse.TENTATIVE) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text("Tentative") },
+                )
+                FilterChip(
+                    selected = event.responseStatus == "declined",
+                    enabled = !isResponding,
+                    onClick = { onRespond(EventResponse.DECLINE) },
+                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Decline") },
+                )
+            }
+        }
 
         if (event.attendees.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))

@@ -75,4 +75,19 @@ interface MailDao {
         deleteMailByFolder(folderId)
         insertMail(messages)
     }
+
+    @Query("UPDATE mail SET isRead = :isRead WHERE id = :id")
+    suspend fun updateReadStatus(
+        id: String,
+        isRead: Boolean,
+    )
+
+    @Query("DELETE FROM mail WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("UPDATE mail SET folderId = :folderId WHERE id = :id")
+    suspend fun moveToFolder(
+        id: String,
+        folderId: String,
+    )
 }

@@ -60,6 +60,16 @@ class CalendarApi
             }
         }
 
+        suspend fun respondToEvent(
+            eventId: String,
+            response: EventResponse,
+            comment: String = "",
+        ) {
+            if (api.isDemoMode) return
+            val url = "${GRAPH_PREFIX}v1.0/me/events/$eventId/${response.graphAction}"
+            api.graphPost(url, buildRespondPayload(comment))
+        }
+
         /**
          * Changes to the calendar since [deltaLink], or every event in [from]..[to] when it is null.
          * Throws [HttpException] with code 410 when Graph has dropped the delta state.
@@ -94,10 +104,16 @@ class CalendarApi
             error("Too many delta pages")
         }
 
-        private companion object {
-            const val GRAPH_PREFIX = "https://graph.microsoft.com/"
-            const val MAX_DELTA_PAGES = 100
-            val DELTA_HEADERS = mapOf("Prefer" to "outlook.timezone=\"UTC\", odata.maxpagesize=100")
+        companion object {
+            private const val GRAPH_PREFIX = "https://graph.microsoft.com/"
+            private const val MAX_DELTA_PAGES = 100
+            private val DELTA_HEADERS = mapOf("Prefer" to "outlook.timezone=\"UTC\", odata.maxpagesize=100")
+
+            internal fun buildRespondPayload(comment: String = ""): String =
+                JSONObject()
+                    .put("sendResponse", true)
+                    .apply { if (comment.isNotBlank()) put("comment", comment) }
+                    .toString()
         }
     }
 

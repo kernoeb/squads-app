@@ -284,6 +284,7 @@ private fun MainApp(authViewModel: AuthViewModel) {
                             metadata = parentMetadata(MAIL_CONTENT_KEY) + slideInFromRight,
                         ) { route ->
                             val mailViewModel: MailViewModel = hiltViewModel()
+                            val context = LocalContext.current
                             if (route.fromSearch) {
                                 LaunchedEffect(route.mailId) { mailViewModel.openMail(route.mailId) }
                             }
@@ -297,15 +298,24 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                 val isDetailLoading by mailViewModel.isDetailLoading.collectAsState()
                                 val authToken by mailViewModel.authToken.collectAsState()
                                 val openMailFailed by mailViewModel.openMailFailed.collectAsState()
+                                val downloadingAttachmentId by mailViewModel.downloadingAttachmentId.collectAsState()
                                 if (openMailFailed) {
                                     EmptyScreen(title = "Could not open this email", subtitle = "Check your connection and try again")
                                 } else if (selectedMail != null) {
+                                    val mail = selectedMail!!
                                     MailDetailScreen(
-                                        mail = selectedMail!!,
+                                        mail = mail,
                                         onBack = goBack,
                                         isBodyLoading = isDetailLoading,
                                         httpClient = mailViewModel.okHttpClient,
                                         authToken = authToken,
+                                        downloadingAttachmentId = downloadingAttachmentId,
+                                        onToggleRead = { mailViewModel.toggleRead(mail) },
+                                        onArchive = { mailViewModel.archiveMail(mail, onDone = goBack) },
+                                        onDelete = { mailViewModel.deleteMail(mail, onDone = goBack) },
+                                        onAttachmentClick = { att ->
+                                            mailViewModel.downloadAndOpenAttachment(context, mail.id, att)
+                                        },
                                     )
                                 } else {
                                     LoadingScreen()

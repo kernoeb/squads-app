@@ -180,8 +180,8 @@ class MockRepository
                 MailFolder("junkemail", "Junk Email"),
             )
 
-        private val allMail: List<MailMessage> =
-            listOf(
+        private val allMail: MutableList<MailMessage> =
+            mutableListOf(
                 MailMessage(
                     "e1",
                     "Q1 Review — Action items",
@@ -194,6 +194,10 @@ class MockRepository
                     hasAttachments = true,
                     importance = MailImportance.HIGH,
                     folderId = "inbox",
+                    attachments =
+                        listOf(
+                            MailAttachment("att1", "Q1-Action-Items.pdf", "application/pdf", 245_760L),
+                        ),
                 ),
                 MailMessage(
                     "e2",
@@ -373,6 +377,26 @@ class MockRepository
             val mail = allMail.first { it.id == messageId }
             val body = MAIL_BODIES[messageId] ?: defaultMailBody(mail)
             return mail.copy(body = body)
+        }
+
+        fun setMailRead(
+            messageId: String,
+            isRead: Boolean,
+        ) {
+            val idx = allMail.indexOfFirst { it.id == messageId }
+            if (idx >= 0) allMail[idx] = allMail[idx].copy(isRead = isRead)
+        }
+
+        fun deleteMail(messageId: String) {
+            allMail.removeAll { it.id == messageId }
+        }
+
+        fun moveMail(
+            messageId: String,
+            destinationFolderId: String,
+        ) {
+            val idx = allMail.indexOfFirst { it.id == messageId }
+            if (idx >= 0) allMail[idx] = allMail[idx].copy(folderId = destinationFolderId)
         }
 
         private fun defaultMailBody(mail: MailMessage): String =

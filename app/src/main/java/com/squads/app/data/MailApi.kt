@@ -28,17 +28,39 @@ class MailApi
         suspend fun getMail(
             limit: Int = 25,
             folderId: String? = null,
-        ): List<MailMessage> {
-            if (api.isDemoMode) return api.mockRepository.getMail(folderId)
-            val base =
-                if (folderId != null) {
-                    "https://graph.microsoft.com/v1.0/me/mailFolders/$folderId/messages"
+        ): List<MailMessage> = getMailPage(limit = limit, folderId = folderId).messages
+
+        suspend fun getMailPage(
+            limit: Int = 25,
+            folderId: String? = null,
+            nextLink: String? = null,
+        ): MailPage {
+            if (api.isDemoMode) {
+                return MailPage(
+                    messages = if (nextLink == null) api.mockRepository.getMail(folderId) else emptyList(),
+                    nextLink = null,
+                )
+            }
+            val url =
+                if (nextLink != null) {
+                    require(isAllowedGraphUrl(nextLink)) { "Unexpected mail nextLink host" }
+                    nextLink
                 } else {
-                    "https://graph.microsoft.com/v1.0/me/messages"
+                    val base =
+                        if (folderId != null) {
+                            "$GRAPH_BASE/me/mailFolders/$folderId/messages"
+                        } else {
+                            "$GRAPH_BASE/me/messages"
+                        }
+                    "$base?\$top=$limit&\$orderby=receivedDateTime desc&\$select=$SEARCH_FIELDS"
                 }
-            val url = "$base?\$top=$limit&\$orderby=receivedDateTime desc"
-            val arr = JSONObject(api.graphGet(url)).optJSONArray("value") ?: return emptyList()
-            return arr.objects().map { parseMailMessage(it, folderId ?: "") }
+            val page = JSONObject(api.graphGet(url))
+            val arr = page.optJSONArray("value") ?: JSONArray()
+            val next = page.optString("@odata.nextLink", "").takeIf { it.isNotEmpty() && isAllowedGraphUrl(it) }
+            return MailPage(
+                messages = arr.objects().map { parseMailMessage(it, folderId ?: "") },
+                nextLink = next,
+            )
         }
 
         /** Searches every folder on the server. Graph sorts the results by date sent, newest first. */
@@ -54,23 +76,80 @@ class MailApi
 
         suspend fun getMailDetail(messageId: String): MailMessage {
             if (api.isDemoMode) return api.mockRepository.getMailDetail(messageId)
-            val json = JSONObject(api.graphGet("https://graph.microsoft.com/v1.0/me/messages/$messageId?\$expand=attachments"))
+            val json = JSONObject(api.graphGet("$GRAPH_BASE/me/messages/$messageId?\$expand=attachments"))
             val mail = parseMailMessage(json)
-            val attachments = json.optJSONArray("attachments") ?: return mail
+            val attachmentsArr = json.optJSONArray("attachments") ?: return mail
             val cidMap = mutableMapOf<String, String>()
-            for (att in attachments.objects()) {
-                if (!att.optBoolean("isInline", false)) continue
-                val contentId = att.optString("contentId", "").ifEmpty { continue }
-                val contentType = att.optString("contentType", "image/png")
-                val contentBytes = att.optString("contentBytes", "").ifEmpty { continue }
-                cidMap[contentId] = "data:$contentType;base64,$contentBytes"
-            }
-            if (cidMap.isEmpty()) return mail
-            val body =
-                CID_REGEX.replace(mail.body) { match ->
-                    cidMap[match.groupValues[1]] ?: match.value
+            val visibleAttachments = mutableListOf<MailAttachment>()
+            for (att in attachmentsArr.objects()) {
+                val isInline = att.optBoolean("isInline", false)
+                if (isInline) {
+                    val contentId = att.optString("contentId", "").ifEmpty { continue }
+                    val contentType = att.optString("contentType", "image/png")
+                    val contentBytes = att.optString("contentBytes", "").ifEmpty { continue }
+                    cidMap[contentId] = "data:$contentType;base64,$contentBytes"
+                } else {
+                    val attId = att.optString("id", "").ifEmpty { continue }
+                    visibleAttachments +=
+                        MailAttachment(
+                            id = attId,
+                            name = att.optString("name", "Attachment"),
+                            contentType = att.optString("contentType", "application/octet-stream"),
+                            size = att.optLong("size", 0L),
+                            isInline = false,
+                        )
                 }
-            return mail.copy(body = body)
+            }
+            val body =
+                if (cidMap.isEmpty()) {
+                    mail.body
+                } else {
+                    CID_REGEX.replace(mail.body) { match ->
+                        cidMap[match.groupValues[1]] ?: match.value
+                    }
+                }
+            return mail.copy(body = body, attachments = visibleAttachments)
+        }
+
+        suspend fun downloadAttachment(
+            messageId: String,
+            attachmentId: String,
+        ): ByteArray {
+            if (api.isDemoMode) return "Demo attachment content".toByteArray()
+            val url = "$GRAPH_BASE/me/messages/$messageId/attachments/$attachmentId/\$value"
+            return api.graphGetBytes(url)
+        }
+
+        suspend fun setRead(
+            messageId: String,
+            isRead: Boolean,
+        ) {
+            if (api.isDemoMode) {
+                api.mockRepository.setMailRead(messageId, isRead)
+                return
+            }
+            val payload = JSONObject().put("isRead", isRead).toString()
+            api.graphPatch("$GRAPH_BASE/me/messages/$messageId", payload)
+        }
+
+        suspend fun deleteMail(messageId: String) {
+            if (api.isDemoMode) {
+                api.mockRepository.deleteMail(messageId)
+                return
+            }
+            api.graphDelete("$GRAPH_BASE/me/messages/$messageId")
+        }
+
+        suspend fun moveMail(
+            messageId: String,
+            destinationFolderId: String,
+        ) {
+            if (api.isDemoMode) {
+                api.mockRepository.moveMail(messageId, destinationFolderId)
+                return
+            }
+            val payload = JSONObject().put("destinationId", destinationFolderId).toString()
+            api.graphPost("$GRAPH_BASE/me/messages/$messageId/move", payload)
         }
 
         suspend fun getInboxFolderId(): String? {
@@ -83,7 +162,7 @@ class MailApi
             }
         }
 
-        suspend fun getGraphToken(): String? = api.getTokenForUrl("https://graph.microsoft.com")
+        suspend fun getGraphToken(): String? = api.getHomeGraphToken()
 
         private fun parseMailMessage(
             m: JSONObject,
@@ -113,10 +192,14 @@ class MailApi
         }
 
         companion object {
+            private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
+            private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
             private val CID_REGEX = Regex("""cid:([^"'\s)]+)""")
             private val SEARCH_SPECIAL = Regex("""["\\]""")
             private const val SEARCH_FIELDS =
                 "id,subject,bodyPreview,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,importance,parentFolderId"
+
+            internal fun isAllowedGraphUrl(url: String): Boolean = url.startsWith(GRAPH_HOST_PREFIX)
 
             // Null when nothing is left to search. Quotes and backslashes are dropped:
             // the whole term sits inside one pair of quotes.

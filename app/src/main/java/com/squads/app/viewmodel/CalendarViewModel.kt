@@ -1,13 +1,17 @@
 package com.squads.app.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.squads.app.auth.AuthManager
 import com.squads.app.data.CalendarApi
 import com.squads.app.data.CalendarEvent
+import com.squads.app.data.EventResponse
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -41,6 +45,12 @@ class CalendarViewModel
 
         private val _error = MutableStateFlow<String?>(null)
         val error: StateFlow<String?> = _error
+
+        private val _isResponding = MutableStateFlow(false)
+        val isResponding: StateFlow<Boolean> = _isResponding
+
+        private val _statusMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val statusMessage: SharedFlow<String> = _statusMessage
 
         private var lastLoadTime = 0L
         private val loads = LatestLoad(viewModelScope, _isLoading)
@@ -128,6 +138,34 @@ class CalendarViewModel
 
         fun dismissEvent() {
             _selectedEvent.value = null
+        }
+
+        fun respondToEvent(
+            event: CalendarEvent,
+            response: EventResponse,
+        ) {
+            if (_isResponding.value) return
+            viewModelScope.launch {
+                _isResponding.value = true
+                try {
+                    calendarApi.respondToEvent(event.id, response)
+                    val updated = event.copy(responseStatus = response.statusValue)
+                    _events.value = _events.value.map { if (it.id == event.id) updated else it }
+                    if (_selectedEvent.value?.id == event.id) _selectedEvent.value = updated
+                    _statusMessage.tryEmit(
+                        when (response) {
+                            EventResponse.ACCEPT -> "Meeting accepted"
+                            EventResponse.TENTATIVE -> "Marked as tentative"
+                            EventResponse.DECLINE -> "Meeting declined"
+                        },
+                    )
+                } catch (e: Exception) {
+                    Log.w("CalendarViewModel", "RSVP failed", e)
+                    _statusMessage.tryEmit("Could not send response.")
+                } finally {
+                    _isResponding.value = false
+                }
+            }
         }
 
         companion object {
