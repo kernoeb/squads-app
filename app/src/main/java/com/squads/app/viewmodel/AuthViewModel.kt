@@ -215,7 +215,6 @@ class AuthViewModel
                 _isLoggingOut.value = true
                 try {
                     // End the session first: polling stops, so it cannot write chats after the wipe.
-                    pushSettings.setEnabled(false)
                     TrouterPushService.stop(appContext)
                     chatNotifier.cancelAll()
                     apiClient.clearAll()

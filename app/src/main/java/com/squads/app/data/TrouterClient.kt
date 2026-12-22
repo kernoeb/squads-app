@@ -2,6 +2,7 @@ package com.squads.app.data
 
 import android.util.Log
 import com.squads.app.auth.AuthManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -116,6 +117,7 @@ class TrouterClient
                 .build()
         }
 
+        @Synchronized
         fun start() {
             if (isDemoMode || scope != null) return
             reconnectUrl = null
@@ -124,6 +126,7 @@ class TrouterClient
             connect()
         }
 
+        @Synchronized
         fun stop() {
             heartbeatJob?.cancel()
             registrarRenewalJob?.cancel()
@@ -164,7 +167,8 @@ class TrouterClient
                     .build()
 
             Log.d(TAG, "Connecting to $baseUrl")
-            wsClient.newWebSocket(request, TrouterListener())
+            // Track the handshake too: a failure can arrive before onOpen or after stop().
+            ws = wsClient.newWebSocket(request, TrouterListener())
         }
 
         private fun scheduleReconnect() {
@@ -175,8 +179,11 @@ class TrouterClient
                     delay(backoffMs)
                     // Suspend without polling until network is available
                     networkMonitor.isOnline.first { it }
-                    backoffMs = (backoffMs * 2).coerceAtMost(60_000)
-                    connect()
+                    synchronized(this@TrouterClient) {
+                        if (reconnectJob !== coroutineContext[Job] || ws != null) return@launch
+                        backoffMs = (backoffMs * 2).coerceAtMost(60_000)
+                        connect()
+                    }
                 }
         }
 
@@ -203,48 +210,42 @@ class TrouterClient
         // ─── WebSocket listener ────────────────────────────────────
 
         private inner class TrouterListener : WebSocketListener() {
-            override fun onOpen(
-                webSocket: WebSocket,
-                response: Response,
-            ) {
-                Log.d(TAG, "WebSocket opened")
-                ws = webSocket
-            }
-
             override fun onMessage(
                 webSocket: WebSocket,
                 text: String,
-            ) {
-                when {
-                    // Server connected → authenticate
-                    text.startsWith("1::") -> authenticate(webSocket)
+            ): Unit =
+                synchronized(this@TrouterClient) {
+                    if (ws !== webSocket) return@synchronized
+                    when {
+                        // Server connected → authenticate
+                        text.startsWith("1::") -> authenticate(webSocket)
 
-                    // trouter.connected → extract surl, register
-                    "trouter.connected" in text -> handleConnected(webSocket, text)
+                        // trouter.connected → extract surl, register
+                        "trouter.connected" in text -> handleConnected(webSocket, text)
 
-                    // Ping → pong
-                    "\"name\":\"ping\"" in text -> {
-                        frameSeq(text)?.let { webSocket.send("6:::$it+[\"pong\"]") }
-                    }
+                        // Ping → pong
+                        "\"name\":\"ping\"" in text -> {
+                            frameSeq(text)?.let { webSocket.send("6:::$it+[\"pong\"]") }
+                        }
 
-                    // Notification payload (type 3)
-                    text.startsWith("3:::") -> handleNotification(webSocket, text.substring(4))
+                        // Notification payload (type 3)
+                        text.startsWith("3:::") -> handleNotification(webSocket, text.substring(4))
 
-                    // message_loss → ACK
-                    "message_loss" in text -> {
-                        if (needsAck(text)) {
-                            webSocket.send("6:::${frameSeq(text)}+[]")
+                        // message_loss → ACK
+                        "message_loss" in text -> {
+                            if (needsAck(text)) {
+                                webSocket.send("6:::${frameSeq(text)}+[]")
+                            }
                         }
                     }
                 }
-            }
 
             override fun onFailure(
                 webSocket: WebSocket,
                 t: Throwable,
                 response: Response?,
-            ) {
-                if (ws != null && ws !== webSocket) return
+            ) = synchronized(this@TrouterClient) {
+                if (ws !== webSocket) return@synchronized
                 val isDns = t is java.net.UnknownHostException
                 Log.e(TAG, "WebSocket failure: ${t.javaClass.simpleName}: ${t.message}")
                 // DNS failure → wait longer before retrying
@@ -256,8 +257,8 @@ class TrouterClient
                 webSocket: WebSocket,
                 code: Int,
                 reason: String,
-            ) {
-                if (ws != null && ws !== webSocket) return
+            ) = synchronized(this@TrouterClient) {
+                if (ws !== webSocket) return@synchronized
                 handleDisconnect(shouldReconnect = code != 1000)
             }
         }
@@ -299,6 +300,8 @@ class TrouterClient
                         }
                     webSocket.send("5:::$auth")
                     Log.d(TAG, "Auth sent")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Auth failed", e)
                     // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
@@ -342,12 +345,17 @@ class TrouterClient
             scope?.launch {
                 try {
                     register(surl)
-                    _isConnected.value = true
-                    backoffMs = 1000L
+                    synchronized(this@TrouterClient) {
+                        if (ws !== webSocket) return@launch
+                        _isConnected.value = true
+                        backoffMs = 1000L
+                        startHeartbeat(webSocket)
+                        startRegistrarRenewal(webSocket, surl)
+                    }
                     _events.emit(Event.Connected)
                     Log.d(TAG, "Connected & registered")
-                    startHeartbeat(webSocket)
-                    startRegistrarRenewal(webSocket, surl)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Register failed", e)
                     // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
@@ -386,6 +394,8 @@ class TrouterClient
                         try {
                             register(surl)
                             Log.d(TAG, "Registrar renewed")
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.w(TAG, "Registrar renewal failed: ${e.javaClass.simpleName}")
                             webSocket.cancel()

@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -45,7 +46,7 @@ class TrouterPushService : Service() {
 
     @Inject lateinit var api: TeamsApiClient
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collectorJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -53,6 +54,20 @@ class TrouterPushService : Service() {
     override fun onCreate() {
         super.onCreate()
         moveToForeground()
+        // A boot start has no AuthViewModel to handle session loss.
+        serviceScope.observePushSession(
+            authManager.isAuthenticated,
+            authManager.activeTenantId,
+            api.guestTenantRevoked,
+            ::stopForLostAccess,
+        )
+    }
+
+    private fun stopForLostAccess() {
+        collectorJob?.cancel()
+        trouterClient.stop()
+        chatNotifier.cancelAll()
+        stopSelf()
     }
 
     override fun onStartCommand(
@@ -110,9 +125,8 @@ class TrouterPushService : Service() {
             serviceScope.launch {
                 trouterClient.events.collect { event ->
                     if (event is TrouterClient.Event.NewMessage && !event.isUpdate) {
-                        // Channel threads (@thread.tacv2) do not belong in the Chats tab.
-                        if (event.chatId.endsWith(CHANNEL_THREAD_SUFFIX, ignoreCase = true)) return@collect
-                        val myId = api.resolveCurrentUserId()
+                        if (isChannelThread(event.chatId)) return@collect
+                        val myId = withContext(Dispatchers.Default) { api.resolveCurrentUserId() }
                         val senderId = event.senderMri.mriToObjectId()
                         if (!myId.isNullOrBlank() && senderId.equals(myId, ignoreCase = true)) return@collect
                         chatNotifier.notifyMessage(
@@ -165,7 +179,6 @@ class TrouterPushService : Service() {
 
     companion object {
         private const val TAG = "TrouterPushService"
-        private const val CHANNEL_THREAD_SUFFIX = "@thread.tacv2"
         const val STATUS_CHANNEL_ID = "push_service_channel"
         const val STATUS_NOTIFICATION_ID = 40_999
         const val ACTION_START = "com.squads.app.action.START_PUSH"
@@ -205,3 +218,7 @@ class TrouterPushService : Service() {
             }
     }
 }
+
+internal fun isChannelThread(chatId: String): Boolean =
+    chatId.endsWith("@thread.tacv2", ignoreCase = true) ||
+        chatId.endsWith("@thread.skype", ignoreCase = true)
