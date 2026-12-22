@@ -9,6 +9,7 @@ import com.squads.app.data.ChatMessage
 import com.squads.app.data.EmojiManager
 import com.squads.app.data.NetworkMonitor
 import com.squads.app.data.PresenceAvailability
+import com.squads.app.data.QUICK_REACTIONS
 import com.squads.app.data.TeamsApiClient
 import com.squads.app.data.TrouterClient
 import com.squads.app.data.escapeForTeamsHtml
@@ -17,7 +18,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -84,6 +87,13 @@ class ChatsViewModel
 
         private val _error = MutableStateFlow<String?>(null)
         val error: StateFlow<String?> = _error
+
+        // A react, edit or delete the server refused, shown once as a toast.
+        private val _actionError = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val actionError: SharedFlow<String> = _actionError
+
+        // Message actions reach Teams in the order they were made: a quick add then take back must not arrive swapped.
+        private val messageActionLock = Mutex()
 
         // True while the search in the open chat loads older pages to find a match.
         private val _searchingOlder = MutableStateFlow(false)
@@ -711,6 +721,108 @@ class ChatsViewModel
                     _messages.value = _messages.value.filterNot { it.id == newMsg.id }
                     _error.value = "Failed to send: ${e.message}"
                 }
+            }
+        }
+
+        fun toggleReaction(
+            chatId: String,
+            message: ChatMessage,
+            key: String,
+        ) {
+            if (chatId.isBlank() || key.isBlank() || message.id.startsWith(LOCAL_ID_PREFIX)) return
+            val current = _messages.value.firstOrNull { it.id == message.id } ?: return
+            val remove = current.hasMyReaction(key)
+            val emoji =
+                current.reactions.firstOrNull { it.key == key }?.emoji
+                    ?: QUICK_REACTIONS.firstOrNull { it.first == key }?.second
+                    ?: return
+            val updated = current.withReactionToggled(key, emoji)
+            applyMessageAction(chatId, current, updated, "Could not save the reaction.") {
+                api.setReaction(chatId, message.id, key, remove)
+            }
+        }
+
+        fun editMessage(
+            chatId: String,
+            message: ChatMessage,
+            newText: String,
+        ) {
+            val text = newText.trim()
+            // The message shown now: reactions may have changed since the edit started.
+            val current = _messages.value.firstOrNull { it.id == message.id } ?: return
+            if (chatId.isBlank() || text.isBlank() || !current.canEdit() || text == current.content) return
+            val html = editedHtml(current, text)
+            val updated = current.copy(content = text, contentHtml = html)
+            applyMessageAction(chatId, current, updated, "Could not edit the message.") {
+                api.editMessage(chatId, current.id, html)
+            }
+        }
+
+        fun deleteMessage(
+            chatId: String,
+            message: ChatMessage,
+        ) {
+            val current = _messages.value.firstOrNull { it.id == message.id } ?: return
+            if (chatId.isBlank() || !current.canDelete()) return
+            applyMessageAction(chatId, current, null, "Could not delete the message.") {
+                api.deleteMessage(chatId, current.id)
+            }
+        }
+
+        // Shows [updated] at once (null removes the message), then tells Teams. If Teams refuses,
+        // only this message goes back, so messages that arrived meanwhile stay.
+        private fun applyMessageAction(
+            chatId: String,
+            before: ChatMessage,
+            updated: ChatMessage?,
+            failure: String,
+            call: suspend () -> Unit,
+        ) {
+            replaceShown(before.id, updated)
+            viewModelScope.launch {
+                try {
+                    messageActionLock.withLock {
+                        if (updated != null) {
+                            chatRepository.insertLocalMessage(chatId, updated)
+                        } else {
+                            chatRepository.deleteLocalMessage(chatId, before.id)
+                        }
+                        call()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Message action failed: ${e.javaClass.simpleName}")
+                    if (_selectedChat.value?.id == chatId) undoShown(before, updated)
+                    runCatching { chatRepository.insertLocalMessage(chatId, before) }
+                    _actionError.tryEmit(failure)
+                }
+            }
+        }
+
+        private fun replaceShown(
+            id: String,
+            updated: ChatMessage?,
+        ) {
+            _messages.value =
+                if (updated == null) {
+                    _messages.value.filterNot { it.id == id }
+                } else {
+                    _messages.value.map { if (it.id == id) updated else it }
+                }
+        }
+
+        // Puts [before] back unless a refresh has already replaced the change.
+        private fun undoShown(
+            before: ChatMessage,
+            updated: ChatMessage?,
+        ) {
+            val shown = _messages.value
+            if (updated == null) {
+                if (shown.any { it.id == before.id }) return
+                _messages.value = (shown + before).sortedBy { it.timestamp }
+            } else if (shown.any { it == updated }) {
+                _messages.value = shown.map { if (it.id == before.id) before else it }
             }
         }
     }

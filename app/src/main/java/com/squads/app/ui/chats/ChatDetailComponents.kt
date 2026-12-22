@@ -1,7 +1,11 @@
 package com.squads.app.ui.chats
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.text.Html
 import android.text.method.LinkMovementMethod
+import android.view.MotionEvent
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
@@ -31,19 +35,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,11 +72,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.ContentBlock
 import com.squads.app.data.HtmlParser
+import com.squads.app.data.QUICK_REACTIONS
 import com.squads.app.data.toTimeString
 import com.squads.app.data.trimKeepingIndent
 import com.squads.app.ui.components.Avatar
@@ -174,6 +188,8 @@ fun SwipeToReply(
 fun ReplyBanner(
     message: ChatMessage,
     onDismiss: () -> Unit,
+    title: String? = null,
+    dismissDescription: String = "Cancel reply",
 ) {
     Row(
         modifier =
@@ -194,7 +210,7 @@ fun ReplyBanner(
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                if (message.isFromMe) "You" else message.senderName,
+                title ?: if (message.isFromMe) "You" else message.senderName,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
@@ -210,7 +226,7 @@ fun ReplyBanner(
         IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
             Icon(
                 Icons.Default.Close,
-                contentDescription = "Cancel reply",
+                contentDescription = dismissDescription,
                 modifier = Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -225,6 +241,8 @@ fun MessageRow(
     senderPhotoUrl: String? = null,
     isFirstInGroup: Boolean = true,
     onImageClick: (String) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+    onReactionClick: ((String) -> Unit)? = null,
 ) {
     val textColor = MaterialTheme.colorScheme.onSurface
     val textColorArgb = remember(textColor) { textColor.toArgb() }
@@ -235,6 +253,7 @@ fun MessageRow(
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
 
     val context = LocalContext.current
+    val longPress by rememberUpdatedState(onLongClick ?: { copyMessageText(context, msg) })
 
     Row(
         modifier =
@@ -242,12 +261,7 @@ fun MessageRow(
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = {},
-                    onLongClick = {
-                        val clip = android.content.ClipData.newPlainText("message", msg.content)
-                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(clip)
-                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                    },
+                    onLongClick = { longPress() },
                 ).padding(
                     start = 16.dp,
                     end = 16.dp,
@@ -359,6 +373,21 @@ fun MessageRow(
                                     setLinkTextColor(linkColorArgb)
                                     textSize = 15f
                                     movementMethod = LinkMovementMethod.getInstance()
+                                    // The TextView takes the touches for its links, so the row never sees this press.
+                                    var longPressed = false
+                                    setOnLongClickListener {
+                                        longPressed = true
+                                        longPress()
+                                        true
+                                    }
+                                    // Without this, lifting the finger after a long press on a link opens it too.
+                                    setOnTouchListener { _, event ->
+                                        if (event.actionMasked == MotionEvent.ACTION_DOWN) longPressed = false
+                                        if (event.actionMasked == MotionEvent.ACTION_UP && longPressed) {
+                                            event.action = MotionEvent.ACTION_CANCEL
+                                        }
+                                        false
+                                    }
                                 }
                             },
                             update = { textView ->
@@ -378,7 +407,17 @@ fun MessageRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     msg.reactions.forEach { reaction ->
-                        ReactionChip(reaction.emoji, reaction.count, imageUrl = reaction.imageUrl)
+                        ReactionChip(
+                            reaction.emoji,
+                            reaction.count,
+                            imageUrl = reaction.imageUrl,
+                            selected = reaction.mine,
+                            // A reaction cached before keys were stored has none to send.
+                            onClick =
+                                onReactionClick
+                                    ?.takeIf { reaction.key.isNotEmpty() }
+                                    ?.let { click -> { click(reaction.key) } },
+                        )
                     }
                 }
             }
@@ -442,3 +481,76 @@ private fun ImageSkeleton(modifier: Modifier) {
 internal val MESSAGE_ROW_BOTTOM_PADDING = 1.dp
 
 internal fun messageRowTopPadding(isFirstInGroup: Boolean) = if (isFirstInGroup) 10.dp else 1.dp
+
+fun copyMessageText(
+    context: Context,
+    msg: ChatMessage,
+) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("message", msg.content))
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MessageActionsSheet(
+    message: ChatMessage,
+    onReact: (String) -> Unit,
+    onReply: () -> Unit,
+    onCopy: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                QUICK_REACTIONS.forEach { (key, emoji) ->
+                    val mine = message.reactions.any { it.key == key && it.mine }
+                    val colors = MaterialTheme.colorScheme
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(if (mine) colors.primaryContainer else colors.surfaceContainerHigh)
+                                .clickable { onReact(key) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(emoji, fontSize = 22.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            ListItem(
+                headlineContent = { Text("Reply") },
+                leadingContent = { Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onReply),
+            )
+            ListItem(
+                headlineContent = { Text("Copy text") },
+                leadingContent = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onCopy),
+            )
+            if (onEdit != null) {
+                ListItem(
+                    headlineContent = { Text("Edit") },
+                    leadingContent = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onEdit),
+                )
+            }
+            if (onDelete != null) {
+                ListItem(
+                    headlineContent = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                    leadingContent = {
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    },
+                    modifier = Modifier.clickable(onClick = onDelete),
+                )
+            }
+        }
+    }
+}

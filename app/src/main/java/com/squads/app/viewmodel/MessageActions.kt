@@ -1,0 +1,40 @@
+package com.squads.app.viewmodel
+
+import com.squads.app.data.ChatMessage
+import com.squads.app.data.HtmlParser
+import com.squads.app.data.Reaction
+import com.squads.app.data.escapeForTeamsHtml
+
+// Your reaction [key] added to [msg], or taken back if it is already yours.
+internal fun ChatMessage.withReactionToggled(
+    key: String,
+    emoji: String,
+): ChatMessage {
+    val existing = reactions.firstOrNull { it.key == key }
+    val updated =
+        when {
+            existing == null -> reactions + Reaction(emoji = emoji, count = 1, key = key, mine = true)
+            existing.mine && existing.count <= 1 -> reactions - existing
+            existing.mine -> reactions.map { if (it === existing) it.copy(count = it.count - 1, mine = false) else it }
+            else -> reactions.map { if (it === existing) it.copy(count = it.count + 1, mine = true) else it }
+        }
+    return copy(reactions = updated)
+}
+
+internal fun ChatMessage.hasMyReaction(key: String): Boolean = reactions.any { it.key == key && it.mine }
+
+// Only your own sent text can be edited: an edit is plain text, and would drop images, mentions, links and formatting.
+fun ChatMessage.canEdit(): Boolean =
+    isFromMe && !id.startsWith(LOCAL_ID_PREFIX) && imageUrls.isEmpty() && !HtmlParser.hasRichContent(contentHtml)
+
+fun ChatMessage.canDelete(): Boolean = isFromMe && !id.startsWith(LOCAL_ID_PREFIX)
+
+// The new HTML of an edited message. A reply keeps its quote, which the text field does not show.
+internal fun editedHtml(
+    original: ChatMessage,
+    text: String,
+): String {
+    val escaped = text.escapeForTeamsHtml()
+    val quote = HtmlParser.replyQuoteHtml(original.contentHtml) ?: return escaped
+    return "$quote<p>$escaped</p>"
+}
