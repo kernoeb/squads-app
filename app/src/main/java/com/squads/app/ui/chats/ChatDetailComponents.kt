@@ -346,6 +346,7 @@ fun MessageRow(
                                 Html
                                     .fromHtml(block.html, Html.FROM_HTML_MODE_COMPACT)
                                     .withSafeLinks()
+                                    .withListMarkers(markerWidthPx = with(density) { 22.dp.roundToPx() })
                                     .withQuoteBars(
                                         color = quoteBarColorArgb,
                                         barWidthPx = with(density) { 3.dp.toPx() },

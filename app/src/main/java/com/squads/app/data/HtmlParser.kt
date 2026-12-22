@@ -32,6 +32,9 @@ private val FONT_SIZE = Regex("font-size\\s*:\\s*([0-9.]+)\\s*(px|pt)", RegexOpt
 // Only entities closed by ';'. Without it, "?a=1&times=2" in a URL would become "?a=1×=2".
 private val CLOSED_ENTITY = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
 
+// Invisible separator after a list item's number, so the bubble can tell it from text the sender typed.
+const val LIST_NUMBER_MARK = '\u2063'
+
 // Teams marks reply quotes with this itemtype. A plain <blockquote> is a quote the
 // sender typed, and is part of the message.
 private const val REPLY_SELECTOR = "blockquote[itemtype=http://schema.skype.com/Reply]"
@@ -170,6 +173,7 @@ object HtmlParser {
         keepCodeLayout(doc)
         flattenTables(doc)
         keepFontSizes(doc)
+        numberOrderedLists(doc)
 
         val blocks = mutableListOf<ContentBlock>()
         val images = mutableListOf<String>()
@@ -283,6 +287,18 @@ object HtmlParser {
                 }
             table.after("<div>$rows</div>")
             table.remove()
+        }
+    }
+
+    // Html.fromHtml shows every list item with a bullet. Each item of a numbered list gets its
+    // number and LIST_NUMBER_MARK in front, which the bubble turns back into a numbered margin.
+    private fun numberOrderedLists(doc: Document) {
+        for (ol in doc.select("ol").reversed()) {
+            val first = ol.attr("start").toIntOrNull() ?: 1
+            ol.children().filter { it.tagName() == "li" }.forEachIndexed { i, li ->
+                li.prependChild(TextNode("${first + i}.$LIST_NUMBER_MARK"))
+            }
+            ol.removeAttr("start").tagName("ul")
         }
     }
 

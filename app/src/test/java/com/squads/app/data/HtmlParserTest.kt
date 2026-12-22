@@ -280,6 +280,13 @@ class HtmlParserTest {
     }
 
     @Test
+    fun `parseContentBlocks numbers ordered list items`() {
+        val html = "<ol start=\"3\"><li>One</li><li>Two</li></ol><ul><li>Dot</li></ul>"
+        val text = (HtmlParser.parseContentBlocks(html).single() as ContentBlock.Text).html
+        assertEquals("<ul><li>3.${LIST_NUMBER_MARK}One</li><li>4.${LIST_NUMBER_MARK}Two</li></ul><ul><li>Dot</li></ul>", text)
+    }
+
+    @Test
     fun `parseMessage separates table cells and rows`() {
         val html = "<table><tr><td>Ann</td><td>30</td></tr><tr><td>Bob</td><td>25</td></tr></table>"
         assertEquals("Ann 30\nBob 25", HtmlParser.parseMessage(html).text)

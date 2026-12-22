@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.text.Layout
+import android.text.Spannable
 import android.text.Spanned
 import android.text.style.LeadingMarginSpan
 import android.text.style.QuoteSpan
@@ -14,7 +15,16 @@ internal fun Spanned.withQuoteBars(
     color: Int,
     barWidthPx: Float,
     gapPx: Int,
-): Spanned = replaceSpans(QuoteSpan::class.java) { QuoteBarSpan(color, barWidthPx, gapPx) }
+): Spanned {
+    val out = replaceSpans(QuoteSpan::class.java) { QuoteBarSpan(color, barWidthPx, gapPx) } as? Spannable ?: return this
+    // Html.fromHtml adds a quote after the list items inside it, so the items' markers would be drawn
+    // first and push the bar to the right. A higher priority puts the bar first, at the left edge.
+    for (bar in out.getSpans(0, out.length, QuoteBarSpan::class.java)) {
+        val flags = (out.getSpanFlags(bar) and Spanned.SPAN_PRIORITY.inv()) or (1 shl Spanned.SPAN_PRIORITY_SHIFT)
+        out.setSpan(bar, out.getSpanStart(bar), out.getSpanEnd(bar), flags)
+    }
+    return out
+}
 
 private class QuoteBarSpan(
     private val color: Int,
