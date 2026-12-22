@@ -1,5 +1,6 @@
 package com.squads.app.ui.chats
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -36,8 +37,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -66,13 +70,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
@@ -86,6 +95,8 @@ import com.squads.app.ui.components.GlassBackdrop
 import com.squads.app.ui.components.animateScrollToCenter
 import com.squads.app.ui.components.animateScrollToStart
 import com.squads.app.viewmodel.ChatsViewModel
+import com.squads.app.viewmodel.canDelete
+import com.squads.app.viewmodel.canEdit
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
@@ -124,6 +135,25 @@ fun ChatDetailScreen(
     var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
     var lastReplyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     if (replyingTo != null) lastReplyTarget = replyingTo
+    var actionTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var editing by remember { mutableStateOf<ChatMessage?>(null) }
+    var lastEditTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    if (editing != null) lastEditTarget = editing
+    // What was typed before an edit started, given back when the edit ends.
+    var draftBeforeEdit by remember { mutableStateOf("") }
+    val stopEditing = {
+        if (editing != null) {
+            editing = null
+            inputText = draftBeforeEdit
+            draftBeforeEdit = ""
+        }
+    }
+    var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    val context = LocalContext.current
+
+    LaunchedEffect(viewModel) {
+        viewModel.actionError.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
 
     val showScrollToBottom by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 3 }
@@ -366,6 +396,10 @@ fun ChatDetailScreen(
                                                     senderPhotoUrl = graphProfilePhotoUrl(msg.senderObjectId),
                                                     isFirstInGroup = isFirstInGroup,
                                                     onImageClick = { url -> fullscreenImageUrl = url },
+                                                    onLongClick = { actionTarget = msg },
+                                                    onReactionClick = { key ->
+                                                        viewModel.toggleReaction(currentChat?.id ?: "", msg, key)
+                                                    },
                                                 )
                                             }
                                         }
@@ -428,7 +462,22 @@ fun ChatDetailScreen(
             }
 
             AnimatedVisibility(
-                visible = replyingTo != null,
+                visible = editing != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            ) {
+                lastEditTarget?.let { msg ->
+                    ReplyBanner(
+                        message = msg,
+                        onDismiss = stopEditing,
+                        title = "Editing message",
+                        dismissDescription = "Cancel editing",
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = replyingTo != null && editing == null,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
             ) {
@@ -444,15 +493,82 @@ fun ChatDetailScreen(
                 value = inputText,
                 onValueChange = { inputText = it },
                 onSend = {
-                    if (inputText.isNotBlank()) {
+                    val target = editing
+                    if (target != null) {
+                        viewModel.editMessage(chat?.id ?: "", target, inputText)
+                        stopEditing()
+                    } else if (inputText.isNotBlank()) {
                         viewModel.sendMessage(chat?.id ?: "", inputText, replyingTo)
                         inputText = ""
                         replyingTo = null
                     }
                 },
                 hazeState = hazeState,
+                isEditing = editing != null,
             )
         }
+    }
+
+    actionTarget?.let { msg ->
+        val chatId = chat?.id ?: ""
+        MessageActionsSheet(
+            message = msg,
+            onReact = { key ->
+                viewModel.toggleReaction(chatId, msg, key)
+                actionTarget = null
+            },
+            onReply = {
+                stopEditing()
+                replyingTo = msg
+                actionTarget = null
+            },
+            onCopy = {
+                copyMessageText(context, msg)
+                actionTarget = null
+            },
+            onEdit =
+                if (msg.canEdit()) {
+                    {
+                        replyingTo = null
+                        if (editing == null) draftBeforeEdit = inputText
+                        editing = msg
+                        inputText = msg.content
+                        actionTarget = null
+                    }
+                } else {
+                    null
+                },
+            onDelete =
+                if (msg.canDelete()) {
+                    {
+                        deleteTarget = msg
+                        actionTarget = null
+                    }
+                } else {
+                    null
+                },
+            onDismiss = { actionTarget = null },
+        )
+    }
+
+    deleteTarget?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete this message?") },
+            text = { Text("Everyone in the chat loses it. You cannot undo this.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteMessage(chat?.id ?: "", msg)
+                    if (editing?.id == msg.id) stopEditing()
+                    deleteTarget = null
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+            },
+        )
     }
 
     // Fullscreen image viewer
@@ -470,7 +586,14 @@ private fun MessageInput(
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
     hazeState: HazeState,
+    isEditing: Boolean = false,
 ) {
+    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    // Text set from outside, such as a message to edit, puts the cursor at its end.
+    if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(isEditing) { if (isEditing) focusRequester.requestFocus() }
+
     Row(
         modifier =
             Modifier
@@ -480,9 +603,12 @@ private fun MessageInput(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.weight(1f),
+            value = field,
+            onValueChange = {
+                field = it
+                onValueChange(it.text)
+            },
+            modifier = Modifier.weight(1f).focusRequester(focusRequester),
             placeholder = {
                 Text(
                     "Type a message",
@@ -524,8 +650,8 @@ private fun MessageInput(
                 ),
         ) {
             Icon(
-                Icons.AutoMirrored.Filled.Send,
-                contentDescription = "Send",
+                if (isEditing) Icons.Default.Check else Icons.AutoMirrored.Filled.Send,
+                contentDescription = if (isEditing) "Save" else "Send",
                 modifier = Modifier.size(18.dp),
             )
         }

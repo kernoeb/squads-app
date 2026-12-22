@@ -35,6 +35,9 @@ private val CLOSED_ENTITY = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-
 // Teams marks reply quotes with this itemtype. A plain <blockquote> is a quote the
 // sender typed, and is part of the message.
 private const val REPLY_SELECTOR = "blockquote[itemtype=http://schema.skype.com/Reply]"
+private const val RICH_CONTENT_SELECTOR =
+    "a[href], [itemtype=http://schema.skype.com/Mention], b, strong, i, em, u, s, strike, del, code, pre, codeblock, " +
+        "ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6"
 
 data class ParsedMessage(
     val text: String,
@@ -73,6 +76,20 @@ object HtmlParser {
         } else {
             content
         }
+
+    /** The reply quote at the top of a message, kept as is when the message is edited. */
+    fun replyQuoteHtml(html: String): String? {
+        val doc = Jsoup.parse(html)
+        doc.outputSettings().prettyPrint(false)
+        return doc.selectFirst(REPLY_SELECTOR)?.outerHtml()
+    }
+
+    /** True when the message, out of its reply quote, has mentions, links or formatting that plain text would lose. */
+    fun hasRichContent(html: String): Boolean {
+        val doc = Jsoup.parse(html)
+        doc.select(REPLY_SELECTOR).remove()
+        return doc.selectFirst(RICH_CONTENT_SELECTOR) != null
+    }
 
     fun parseMessage(html: String): ParsedMessage {
         if (html.isBlank()) return ParsedMessage("", emptyList())

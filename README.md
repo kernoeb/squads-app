@@ -34,7 +34,7 @@ Squads talks directly to Microsoft Graph and the Teams services. You sign in wit
 
 ## Features
 
-- **Chats** — real-time conversations via Trouter push notifications, inline images, reactions, swipe-to-reply with blockquotes, profile photos, cards posted by apps, and the full history as you scroll up
+- **Chats** — real-time conversations via Trouter push notifications, inline images, reactions, swipe-to-reply with blockquotes, a long-press menu to react to, copy, edit or delete a message, profile photos, cards posted by apps, and the full history as you scroll up
 - **Mail** — folder navigation, importance badges, attachment indicators, read/unread state, and rich HTML detail view with dark mode
 - **Calendar** — today/week toggle with color-coded response status, event details, attendees, and online meeting links, plus an optional sync of your meetings to the Android calendar so other calendar apps, widgets and watches can show them
 - **Teams** — browse teams, channels, and threaded messages with subjects, expandable replies, reactions, and search inside a channel

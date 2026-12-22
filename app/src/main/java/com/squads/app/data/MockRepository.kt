@@ -113,7 +113,7 @@ class MockRepository
                             senderName = "Alice Martin",
                             senderId = "alice",
                             timestamp = now.minusMinutes(5),
-                            reactions = listOf(Reaction("👀", 1)),
+                            reactions = listOf(Reaction("👀", 1, key = "eyes")),
                         ),
                     )
                 "c3" ->
@@ -146,7 +146,7 @@ class MockRepository
                             senderName = "Sarah Designer",
                             senderId = "sarah",
                             timestamp = now.minusHours(2),
-                            reactions = listOf(Reaction("🎨", 3), Reaction("👍", 2)),
+                            reactions = listOf(Reaction("🎨", 3, key = "artistpalette"), Reaction("👍", 2, key = "like")),
                         ),
                     )
                 else ->

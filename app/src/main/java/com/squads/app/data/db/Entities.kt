@@ -32,6 +32,7 @@ data class ChatMessageEntity(
     val imageUrlsJson: String, // JSON array
     val replyToName: String?,
     val replyToPreview: String?,
+    val isEdited: Boolean = false,
 )
 
 @Entity(tableName = "mail")

@@ -1,0 +1,38 @@
+appId: com.squads.app.dev
+name: "React to, edit and delete a message"
+---
+- runFlow: _shared/login-demo.yaml
+
+- tapOn: "Alice Martin"
+- assertVisible: "Type a message"
+
+# React from the long-press menu, then join a reaction by tapping its chip
+- longPressOn: "Sure, just writing tests now"
+- assertVisible: "Copy text"
+- tapOn: "👍"
+- assertNotVisible: "Copy text"
+- tapOn: "👀"
+
+# Edit your own message
+- longPressOn: "Sure, just writing tests now"
+- tapOn: "Edit"
+- assertVisible: "Editing message"
+- eraseText: 40
+- inputText: "Tests are done"
+- hideKeyboard
+- tapOn: "Save"
+- assertVisible: "Tests are done"
+- assertVisible: "Edited"
+
+# Someone else's message offers no edit or delete
+- longPressOn: "Hey, did you review the PR?"
+- assertNotVisible: "Edit"
+- assertNotVisible: "Delete"
+- back
+
+# Delete your own message
+- longPressOn: "Tests are done"
+- tapOn: "Delete"
+- assertVisible: "Delete this message?"
+- tapOn: "Delete"
+- assertNotVisible: "Tests are done"

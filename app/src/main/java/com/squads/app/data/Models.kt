@@ -34,6 +34,7 @@ data class ChatMessage(
     val imageUrls: List<String> = emptyList(),
     val replyToName: String? = null,
     val replyToPreview: String? = null,
+    val isEdited: Boolean = false,
     // The id this app sent with the message. Teams echoes it back, so a sent message
     // can be matched to its local copy. Not stored in Room.
     val clientMessageId: String = "",
@@ -43,7 +44,21 @@ data class Reaction(
     val emoji: String,
     val count: Int,
     val imageUrl: String? = null,
+    // As Teams stores it: "like" for a built-in, "<name>;<object id>" for a custom emote.
+    val key: String = "",
+    val mine: Boolean = false,
 )
+
+// Teams' own quick reactions, in its order.
+val QUICK_REACTIONS =
+    listOf(
+        "like" to "👍",
+        "heart" to "❤️",
+        "laugh" to "😆",
+        "surprised" to "😮",
+        "sad" to "😢",
+        "angry" to "😡",
+    )
 
 // ─── Mail models ────────────────────────────────────────────────
 

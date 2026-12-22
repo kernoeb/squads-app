@@ -21,6 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -866,11 +867,17 @@ class TeamsApiClient
                         senderObjectId = senderObjId,
                         timestamp = parseTimestamp(m.str("composetime").ifEmpty { m.str("originalarrivaltime") }),
                         isFromMe = senderObjId == myUserId,
-                        reactions = parseReactions(m.optJSONObject("properties")?.optJSONArray("emotions")),
+                        reactions = parseReactions(m.optJSONObject("properties")?.optJSONArray("emotions"), myUserId),
                         imageUrls = allImageUrls,
                         replyToName = parsed.replyToName,
                         replyToPreview = parsed.replyToPreview,
                         clientMessageId = m.str("clientmessageid"),
+                        isEdited =
+                            m
+                                .optJSONObject("properties")
+                                ?.str("edittime")
+                                .orEmpty()
+                                .let { it.isNotBlank() && it != "0" },
                     )
                 }.sortedBy { it.timestamp }
                 // Parse each bubble now, on this background thread, so opening the chat does not.
@@ -1085,6 +1092,82 @@ class TeamsApiClient
             )
         }
 
+        /** Adds or takes back your reaction [key] on a chat message. */
+        suspend fun setReaction(
+            conversationId: String,
+            messageId: String,
+            key: String,
+            remove: Boolean,
+        ) {
+            if (isDemoMode) return
+            val path = "/conversations/${Uri.encode(conversationId)}/messages/${Uri.encode(messageId)}/properties?name=emotions"
+            val body =
+                JSONObject()
+                    .put("emotions", JSONObject().put("key", key).put("value", System.currentTimeMillis()))
+                    .toString()
+            // Only DELETE takes a reaction back: a PUT with a zero time keeps it.
+            val method = if (remove) "DELETE" else "PUT"
+            val token = getToken(SCOPE_IC3)
+            try {
+                httpSend(method, regionConfig.chatsvcCloudBase() + path, body, token)
+            } catch (e: UnknownHostException) {
+                // Some DNS servers and VPNs do not know the .microsoft domain yet.
+                Log.w(TAG, "Reaction host not found, trying teams.microsoft.com")
+                httpSend(method, regionConfig.chatsvcBase() + path, body, token)
+            }
+        }
+
+        suspend fun editMessage(
+            conversationId: String,
+            messageId: String,
+            html: String,
+        ) {
+            if (isDemoMode) return
+            val body =
+                JSONObject()
+                    .put("id", messageId)
+                    .put("content", html)
+                    .put("messagetype", "RichText/Html")
+                    .put("contenttype", "text")
+                    .put("properties", JSONObject().put("edittime", System.currentTimeMillis().toString()))
+                    .toString()
+            httpSend("PUT", messageUrl(conversationId, messageId), body, getToken(SCOPE_IC3))
+        }
+
+        suspend fun deleteMessage(
+            conversationId: String,
+            messageId: String,
+        ) {
+            if (isDemoMode) return
+            httpSend("DELETE", "${messageUrl(conversationId, messageId)}?behavior=softDelete", null, getToken(SCOPE_IC3))
+        }
+
+        private fun messageUrl(
+            conversationId: String,
+            messageId: String,
+        ) = "${regionConfig.chatsvcBase()}/conversations/${Uri.encode(conversationId)}/messages/${Uri.encode(messageId)}"
+
+        private suspend fun httpSend(
+            method: String,
+            url: String,
+            body: String?,
+            token: String,
+        ) = withContext(Dispatchers.IO) {
+            val request =
+                Request
+                    .Builder()
+                    .url(url)
+                    .method(method, body?.toRequestBody("application/json".toMediaType()))
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", USER_AGENT)
+                    .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw HttpException.fromResponse(response.code, response.body.string())
+                }
+            }
+        }
+
         // ─── HTTP PUT helper ─────────────────────────────────────────
 
         internal suspend fun httpPut(
@@ -1129,11 +1212,18 @@ class TeamsApiClient
             }
         }
 
-        private fun parseReactions(emotions: JSONArray?): List<Reaction> {
+        private fun parseReactions(
+            emotions: JSONArray?,
+            myUserId: String = "",
+        ): List<Reaction> {
             if (emotions == null) return emptyList()
-            return emotions.objects().map { e ->
+            return emotions.objects().mapNotNull { e ->
                 val key = e.optString("key", "")
-                val count = e.optJSONArray("users")?.length() ?: 0
+                val users = e.optJSONArray("users")?.objects().orEmpty()
+                val count = users.size
+                // Teams keeps a key with no users after the last person takes theirs back.
+                if (count == 0) return@mapNotNull null
+                val mine = myUserId.isNotEmpty() && users.any { it.optString("mri").mriToObjectId() == myUserId }
                 val semiIdx = key.indexOf(';')
                 if (semiIdx > 0) {
                     val name = key.substring(0, semiIdx)
@@ -1142,9 +1232,9 @@ class TeamsApiClient
                         cachedTenantId?.let { tid ->
                             regionConfig.customEmojiUrl(tid, objectId)
                         }
-                    Reaction(emoji = name, count = count, imageUrl = imageUrl)
+                    Reaction(emoji = name, count = count, imageUrl = imageUrl, key = key, mine = mine)
                 } else {
-                    Reaction(emoji = emojiManager.getEmoji(key), count = count)
+                    Reaction(emoji = emojiManager.getEmoji(key), count = count, key = key, mine = mine)
                 }
             }
         }

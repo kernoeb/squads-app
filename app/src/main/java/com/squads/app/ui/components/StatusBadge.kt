@@ -1,6 +1,7 @@
 package com.squads.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -88,12 +89,16 @@ fun ReactionChip(
     count: Int,
     modifier: Modifier = Modifier,
     imageUrl: String? = null,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
 ) {
     Box(
         modifier =
             modifier
                 .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                ).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
