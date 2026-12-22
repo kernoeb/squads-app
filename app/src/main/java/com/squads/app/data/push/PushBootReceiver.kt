@@ -18,10 +18,7 @@ class PushBootReceiver : BroadcastReceiver() {
         intent: Intent,
     ) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
-            action != TrouterPushService.ACTION_RESTART_PUSH_SERVICE
-        ) {
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
             return
         }
         if (pushSettings.enabled.value && authManager.isAuthenticated.value && !authManager.isDemoMode) {

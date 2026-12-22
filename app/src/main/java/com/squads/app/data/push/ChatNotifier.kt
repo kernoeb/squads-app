@@ -26,6 +26,9 @@ class ChatNotifier
         @Volatile
         var activeChatId: String? = null
 
+        @Volatile
+        var isAppInForeground: Boolean = false
+
         private val seenIds = LinkedHashSet<String>()
 
         fun ensureChannel() {
@@ -49,7 +52,7 @@ class ChatNotifier
             previewText: String,
         ) {
             if (chatId.isBlank()) return
-            if (chatId == activeChatId) return
+            if (isAppInForeground && chatId == activeChatId) return
             if (messageId.isNotBlank() && !markSeen(messageId)) return
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

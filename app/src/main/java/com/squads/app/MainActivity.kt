@@ -30,13 +30,17 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var trouterClient: TrouterClient
 
+    @Inject lateinit var chatNotifier: ChatNotifier
+
     private val pendingChatId = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        extractPendingChatId(intent)
+        if (savedInstanceState == null) {
+            extractPendingChatId(intent)
+        }
 
         setContent {
             val openChatId by pendingChatId.collectAsState()
@@ -57,6 +61,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        chatNotifier.isAppInForeground = true
+        chatNotifier.activeChatId?.let { chatNotifier.cancelForChat(it) }
         trouterClient.setBackgroundMode(false)
         calendarSync.onAppStart()
         if (pushSettings.enabled.value && authManager.isAuthenticated.value && !authManager.isDemoMode) {
@@ -66,6 +72,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        chatNotifier.isAppInForeground = false
         trouterClient.setBackgroundMode(true)
     }
 
@@ -73,6 +80,7 @@ class MainActivity : ComponentActivity() {
         val chatId = intent?.getStringExtra(ChatNotifier.EXTRA_OPEN_CHAT_ID)
         if (!chatId.isNullOrBlank()) {
             pendingChatId.value = chatId
+            intent.removeExtra(ChatNotifier.EXTRA_OPEN_CHAT_ID)
         }
     }
 }

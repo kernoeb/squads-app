@@ -77,15 +77,6 @@ class TrouterPushService : Service() {
         foregroundStartPending = false
         stopWhenForeground = false
         super.onDestroy()
-
-        // Forkgram-style self-restart if the system killed the service while push is still enabled
-        if (pushSettings.enabled.value && canRunPush()) {
-            val restartIntent =
-                Intent(ACTION_RESTART_PUSH_SERVICE).apply {
-                    setPackage(packageName)
-                }
-            runCatching { sendBroadcast(restartIntent) }
-        }
     }
 
     private fun canRunPush(): Boolean = authManager.isAuthenticated.value && !authManager.isDemoMode
@@ -119,7 +110,9 @@ class TrouterPushService : Service() {
             serviceScope.launch {
                 trouterClient.events.collect { event ->
                     if (event is TrouterClient.Event.NewMessage && !event.isUpdate) {
-                        val myId = api.myUserId.value
+                        // Channel threads (@thread.tacv2) do not belong in the Chats tab.
+                        if (event.chatId.endsWith(CHANNEL_THREAD_SUFFIX, ignoreCase = true)) return@collect
+                        val myId = api.resolveCurrentUserId()
                         val senderId = event.senderMri.mriToObjectId()
                         if (!myId.isNullOrBlank() && senderId.equals(myId, ignoreCase = true)) return@collect
                         chatNotifier.notifyMessage(
@@ -172,11 +165,11 @@ class TrouterPushService : Service() {
 
     companion object {
         private const val TAG = "TrouterPushService"
+        private const val CHANNEL_THREAD_SUFFIX = "@thread.tacv2"
         const val STATUS_CHANNEL_ID = "push_service_channel"
         const val STATUS_NOTIFICATION_ID = 40_999
         const val ACTION_START = "com.squads.app.action.START_PUSH"
         const val ACTION_STOP = "com.squads.app.action.STOP_PUSH"
-        const val ACTION_RESTART_PUSH_SERVICE = "com.squads.app.action.RESTART_PUSH_SERVICE"
 
         @Volatile
         private var foregroundStartPending = false

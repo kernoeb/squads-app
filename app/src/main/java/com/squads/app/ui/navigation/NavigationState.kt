@@ -93,15 +93,20 @@ class Navigator(
      * Opens [route] in [tab], so it uses that tab's view models, on top of the tab's first page.
      * Other pages open in that tab are closed: the tab's view model holds one selection at a time.
      */
-    fun openFromSearch(
+    fun openInTab(
         tab: NavKey,
-        route: SearchTarget,
+        route: NavKey,
     ) {
         val stack = state.backStacks[tab] ?: error("Stack for $tab not found")
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
         stack.add(route)
         state.topLevelRoute = tab
     }
+
+    fun openFromSearch(
+        tab: NavKey,
+        route: SearchTarget,
+    ) = openInTab(tab, route)
 
     fun goBack() {
         val currentStack =

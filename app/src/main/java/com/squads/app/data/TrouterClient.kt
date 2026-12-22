@@ -32,6 +32,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "Trouter"
+private const val REGISTRAR_RENEW_INTERVAL_MS = 45 * 60 * 1000L
 
 @Singleton
 class TrouterClient
@@ -102,6 +103,7 @@ class TrouterClient
 
         private var reconnectJob: Job? = null
         private var heartbeatJob: Job? = null
+        private var registrarRenewalJob: Job? = null
 
         fun setBackgroundMode(inBackground: Boolean) {
             backgroundMode = inBackground
@@ -124,6 +126,7 @@ class TrouterClient
 
         fun stop() {
             heartbeatJob?.cancel()
+            registrarRenewalJob?.cancel()
             reconnectJob?.cancel()
             reconnectJob = null
             ws?.close(1000, null)
@@ -261,6 +264,7 @@ class TrouterClient
 
         private fun handleDisconnect(shouldReconnect: Boolean) {
             heartbeatJob?.cancel()
+            registrarRenewalJob?.cancel()
             ws = null
             if (_isConnected.compareAndSet(expect = true, update = false)) {
                 Log.d(TAG, "Disconnected (reconnect=$shouldReconnect)")
@@ -297,7 +301,8 @@ class TrouterClient
                     Log.d(TAG, "Auth sent")
                 } catch (e: Exception) {
                     Log.e(TAG, "Auth failed", e)
-                    webSocket.close(1000, null)
+                    // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
+                    webSocket.cancel()
                 }
             }
         }
@@ -342,9 +347,11 @@ class TrouterClient
                     _events.emit(Event.Connected)
                     Log.d(TAG, "Connected & registered")
                     startHeartbeat(webSocket)
+                    startRegistrarRenewal(webSocket, surl)
                 } catch (e: Exception) {
                     Log.e(TAG, "Register failed", e)
-                    webSocket.close(1000, null)
+                    // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
+                    webSocket.cancel()
                 }
             }
         }
@@ -360,6 +367,28 @@ class TrouterClient
                         try {
                             webSocket.send("2::")
                         } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
+        }
+
+        /** Renews the Trouter registrar entry before its 3600s TTL expires on long-lived sockets. */
+        private fun startRegistrarRenewal(
+            webSocket: WebSocket,
+            surl: String,
+        ) {
+            registrarRenewalJob?.cancel()
+            registrarRenewalJob =
+                scope?.launch {
+                    while (true) {
+                        delay(REGISTRAR_RENEW_INTERVAL_MS)
+                        try {
+                            register(surl)
+                            Log.d(TAG, "Registrar renewed")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Registrar renewal failed: ${e.javaClass.simpleName}")
+                            webSocket.cancel()
                             break
                         }
                     }
