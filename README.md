@@ -34,11 +34,13 @@ Squads talks directly to Microsoft Graph and the Teams services. You sign in wit
 
 ## Features
 
-- **Chats** — real-time conversations via Trouter push notifications, inline images, reactions, swipe-to-reply with blockquotes, a long-press menu to react to, copy, edit or delete a message, profile photos, cards posted by apps, and the full history as you scroll up
-- **Mail** — folder navigation, importance badges, attachment indicators, read/unread state, and rich HTML detail view with dark mode
-- **Calendar** — today/week toggle with color-coded response status, event details, attendees, and online meeting links, plus an optional sync of your meetings to the Android calendar so other calendar apps, widgets and watches can show them
+- **Chats** — real-time conversations via Trouter, inline images, sending up to 4 photos at once, links to shared files with a notice when one is blocked by security policy, reactions, swipe-to-reply with blockquotes, a long-press menu to react to, copy, edit or delete a message, profile photos, cards posted by apps, and the full history as you scroll up
+- **Mail** — folder navigation, importance badges, attachment indicators, rich HTML detail view with dark mode, and older mail as you scroll; mark as read or unread, archive, delete, and open attachments in other apps; remote images stay hidden until you ask for them
+- **Calendar** — today/week toggle with color-coded response status, event details, attendees, and online meeting links; accept, decline or answer tentative from the app, plus an optional sync of your meetings to the Android calendar so other calendar apps, widgets and watches can show them
 - **Teams** — browse teams, channels, and threaded messages with subjects, expandable replies, reactions, and search inside a channel
 - **Search** — find chats, message text across all chats, and mail in the whole mailbox; tap a result to open it, or search inside a single chat
+- **Notifications** — optional background service that alerts you to new chat messages while the app is closed; off by default, turn it on in the settings
+- **Organizations** — switch between your home organization and those where you are a guest
 - **Demo mode** — explore the app with realistic sample data, no account needed
 
 ## Requirements
@@ -106,7 +108,7 @@ just ship 0.9.0   # bump version, tag, and push
 | Networking | OkHttp 5 |
 | Images | Coil 3 |
 | Persistence | Room |
-| Background work | WorkManager (calendar sync) |
+| Background work | WorkManager (calendar sync), foreground service (chat notifications) |
 | DI | Hilt |
 | Auth | Microsoft OAuth device code flow |
 | API | Microsoft Graph, Teams Chat Service, Teams search service, Trouter |
@@ -125,9 +127,10 @@ just ship 0.9.0   # bump version, tag, and push
 app/src/main/java/com/squads/app/
 ├── auth/           # OAuth flow & token management
 ├── data/           # API clients (TeamsApiClient, MailApi, CalendarApi), models,
-│   │                 HTML and app card parsers, chat history, message search
+│   │                 HTML and app card parsers, chat history, photo upload, message search
 │   ├── calendar/   # Sync of meetings to the Android calendar
 │   ├── db/         # Room database, entities, DAOs, mappers
+│   ├── push/       # Background chat notifications
 │   └── repository/ # ChatRepository, MailRepository
 ├── di/             # Hilt dependency injection
 ├── ui/
