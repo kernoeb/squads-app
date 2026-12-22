@@ -2,6 +2,8 @@ package com.squads.app.viewmodel
 
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.Reaction
+import com.squads.app.data.db.toDomain
+import com.squads.app.data.db.toEntity
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -26,6 +28,16 @@ class MessageActionsTest {
         reactions = reactions,
         imageUrls = images,
     )
+
+    @Test
+    fun `cached file notices stay out of the edit field and the outgoing HTML`() {
+        val notice = """<p>📎 <a href="https://example.org/report">report.pdf</a></p>"""
+        val cached = message().copy(fileNoticesHtml = notice).toEntity("chat").toDomain()
+        assertTrue(cached.canEdit())
+        assertEquals("hello", cached.content)
+        assertEquals(notice, cached.fileNoticesHtml)
+        assertEquals("updated", editedHtml(cached, "updated"))
+    }
 
     @Test
     fun `a new reaction is added as yours`() {

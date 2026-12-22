@@ -1,11 +1,17 @@
 package com.squads.app.viewmodel
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.squads.app.auth.AuthManager
+import com.squads.app.data.AmsUploadedImage
 import com.squads.app.data.ChatConversation
+import com.squads.app.data.ChatMediaApi
 import com.squads.app.data.ChatMessage
+import com.squads.app.data.ChatMessageComposer
 import com.squads.app.data.EmojiManager
 import com.squads.app.data.HttpException
 import com.squads.app.data.NetworkMonitor
@@ -18,6 +24,7 @@ import com.squads.app.data.push.ChatNotifier
 import com.squads.app.data.repository.ChatRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,14 +32,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlin.random.Random
@@ -47,6 +57,7 @@ class ChatsViewModel
         private val trouterClient: TrouterClient,
         private val authManager: AuthManager,
         private val emojiManager: EmojiManager,
+        private val chatMediaApi: ChatMediaApi,
         private val chatNotifier: ChatNotifier,
     ) : ViewModel() {
         private val _chats = MutableStateFlow<List<ChatConversation>>(emptyList())
@@ -94,6 +105,24 @@ class ChatsViewModel
         // A react, edit or delete the server refused, shown once as a toast.
         private val _actionError = MutableSharedFlow<String>(extraBufferCapacity = 1)
         val actionError: SharedFlow<String> = _actionError
+
+        private val imageUploads = MutableStateFlow<Map<String, Job>>(emptyMap())
+        private val _failedUploads = MutableStateFlow<Map<String, ImageDraft>>(emptyMap())
+        val failedUploads = _failedUploads.asStateFlow()
+
+        data class ImageDraft(
+            val text: String,
+            val images: List<Uri>,
+            val replyTo: ChatMessage?,
+        )
+
+        internal fun takeFailedUpload(chatId: String): ImageDraft? {
+            val draft = _failedUploads.value[chatId] ?: return null
+            _failedUploads.value -= chatId
+            return draft
+        }
+
+        val uploadingChatIds = imageUploads.map { it.keys }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
         // Message actions reach Teams in the order they were made: a quick add then take back must not arrive swapped.
         private val messageActionLock = Mutex()
@@ -213,6 +242,9 @@ class ChatsViewModel
         }
 
         private fun cancelAllJobs() {
+            imageUploads.value.values.forEach { it.cancel() }
+            imageUploads.value = emptyMap()
+            _failedUploads.value = emptyMap()
             chatRefreshes.cancel()
             resetOlderMessages()
             openChatJob?.cancel()
@@ -738,6 +770,98 @@ class ChatsViewModel
                 }
             }
         }
+
+        fun sendMessageWithImages(
+            context: Context,
+            chatId: String,
+            content: String,
+            imageUris: List<Uri>,
+            replyTo: ChatMessage? = null,
+            onQueued: () -> Unit,
+        ) {
+            if (chatId != _selectedChat.value?.id || imageUris.isEmpty() || chatId in imageUploads.value) return
+
+            val appContext = context.applicationContext
+            val senderObjectId = api.myUserId.value ?: ""
+            val senderDisplayName = myDisplayName ?: "You"
+
+            viewModelScope.launch {
+                val job = checkNotNull(coroutineContext[Job])
+                imageUploads.value += chatId to job
+                job.invokeOnCompletion {
+                    if (imageUploads.value[chatId] === job) imageUploads.value -= chatId
+                }
+                onQueued()
+                val uploaded = mutableListOf<AmsUploadedImage>()
+                try {
+                    for (uri in imageUris) {
+                        val name = withContext(Dispatchers.IO) { queryDisplayName(appContext, uri) ?: "image.jpg" }
+                        uploaded += chatMediaApi.uploadImage(chatId, name, appContext, uri)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!isActive) return@launch
+                    Log.w(TAG, "Image upload failed: ${e.javaClass.simpleName}")
+                    _failedUploads.value += chatId to ImageDraft(content, imageUris, replyTo)
+                    _actionError.tryEmit("Could not upload image.")
+                    return@launch
+                }
+
+                val composed =
+                    ChatMessageComposer.compose(
+                        text = content,
+                        replyTo = replyTo,
+                        senderDisplayName = senderDisplayName,
+                        images = uploaded,
+                    )
+                val clientMessageId = Random.nextLong(1, Long.MAX_VALUE).toString()
+                val newMsg =
+                    ChatMessage(
+                        id = "$LOCAL_ID_PREFIX$clientMessageId",
+                        clientMessageId = clientMessageId,
+                        content = composed.plainText,
+                        contentHtml = composed.html,
+                        senderName = senderDisplayName,
+                        senderId = "me",
+                        senderObjectId = senderObjectId,
+                        timestamp = java.time.LocalDateTime.now(),
+                        isFromMe = true,
+                        imageUrls = composed.imageUrls,
+                        replyToName =
+                            replyTo?.let {
+                                if (it.isFromMe) senderDisplayName else it.senderName
+                            },
+                        replyToPreview = replyTo?.content?.take(200),
+                    )
+                if (_selectedChat.value?.id == chatId) _messages.value = _messages.value + newMsg
+
+                try {
+                    chatRepository.insertLocalMessage(chatId, newMsg)
+                    api.sendHtmlMessage(chatId, composed.html, clientMessageId, composed.amsReferences)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!isActive) return@launch
+                    Log.w(TAG, "Send image message failed, removing optimistic ${newMsg.id}", e)
+                    _messages.value = _messages.value.filterNot { it.id == newMsg.id }
+                    _failedUploads.value += chatId to ImageDraft(content, imageUris, replyTo)
+                    _actionError.tryEmit("Could not send message.")
+                    runCatching { chatRepository.deleteLocalMessage(chatId, newMsg.id) }
+                        .onFailure { Log.w(TAG, "Could not remove failed image message", it) }
+                }
+            }
+        }
+
+        private fun queryDisplayName(
+            context: Context,
+            uri: Uri,
+        ): String? =
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull()
 
         fun toggleReaction(
             chatId: String,

@@ -272,6 +272,41 @@ class TeamsApiClient
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
 
+        internal suspend fun uploadAmsImage(
+            createBody: String,
+            bytes: ByteArray,
+        ): Pair<String, String> =
+            withContext(Dispatchers.IO) {
+                discoverRegion()
+                val base = "${regionConfig.amsBase()}/v1/objects"
+                val token = getIc3Token()
+                val version = "1415/1.0.0.2018090100"
+                val created =
+                    httpPost(
+                        url = "$base/",
+                        body = createBody,
+                        contentType = "application/json",
+                        headers = mapOf("x-ms-client-version" to version, "Accept" to "application/json"),
+                        token = token,
+                    )
+                val id = created.getString("id").also { require(it.isNotBlank()) }
+                val objectUrl = "$base/${Uri.encode(id)}"
+                val request =
+                    Request
+                        .Builder()
+                        .url("$objectUrl/content/imgpsh")
+                        .put(bytes.toRequestBody("application/octet-stream".toMediaType()))
+                        .header("Authorization", "Bearer $token")
+                        .header("x-ms-client-version", version)
+                        .header("Content-Range", "bytes 0-${bytes.lastIndex}/${bytes.size}")
+                        .header("User-Agent", USER_AGENT)
+                        .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw HttpException.fromResponse(response.code, response.body.string())
+                }
+                id to "$objectUrl/views/imgpsh_fullsize"
+            }
+
         /**
          * Resolves the current user's object ID for the active tenant without requiring UI startup
          * (used by background push to filter out own messages after boot or app update).
@@ -870,11 +905,14 @@ class TeamsApiClient
                 .objects()
                 .filter { it.str("messagetype") in SHOWN_MESSAGE_TYPES }
                 .mapNotNull { m ->
+                    val props = m.optJSONObject("properties")
+                    if (ChatMessageComposer.isDeleted(props)) return@mapNotNull null
                     val rawHtml = m.contentHtml()
                     val parsed = HtmlParser.parseMessage(rawHtml)
-                    val fileImageUrls = parseFileAttachmentImages(m.optJSONObject("properties"))
+                    val fileImageUrls = parseFileAttachmentImages(props)
+                    val fileHtml = ChatMessageComposer.parseNonImageFiles(props, rawHtml)
                     val allImageUrls = parsed.imageUrls + fileImageUrls
-                    if (parsed.text.isBlank() && allImageUrls.isEmpty()) return@mapNotNull null
+                    if (parsed.text.isBlank() && fileHtml.isEmpty() && allImageUrls.isEmpty()) return@mapNotNull null
 
                     val senderMri = stripSenderUrl(m.str("from"))
                     val senderObjId = senderMri.mriToObjectId()
@@ -883,6 +921,7 @@ class TeamsApiClient
                         id = m.optString("id", ""),
                         content = parsed.text,
                         contentHtml = rawHtml,
+                        fileNoticesHtml = fileHtml,
                         senderName = m.str("imdisplayname", "Unknown"),
                         senderId = senderMri,
                         senderObjectId = senderObjId,
@@ -1056,12 +1095,14 @@ class TeamsApiClient
             conversationId: String,
             html: String,
             clientMessageId: String,
-        ) = sendMessageInternal(conversationId, html, clientMessageId)
+            amsReferences: List<String> = emptyList(),
+        ) = sendMessageInternal(conversationId, html, clientMessageId, amsReferences)
 
         private suspend fun sendMessageInternal(
             conversationId: String,
             htmlContent: String,
             messageId: String,
+            amsReferences: List<String> = emptyList(),
         ) {
             if (isDemoMode) return
             val token = getToken(SCOPE_IC3)
@@ -1085,7 +1126,7 @@ class TeamsApiClient
                     put("call_id", "")
                     put("state", 0)
                     put("version", "0")
-                    put("amsreferences", JSONArray())
+                    put("amsreferences", JSONArray(amsReferences))
                     put(
                         "properties",
                         JSONObject().apply {
@@ -1224,7 +1265,11 @@ class TeamsApiClient
                 val files = JSONArray(filesStr)
                 files.objects().mapNotNull { file ->
                     val fileType = file.optString("fileType", "").lowercase()
-                    if (fileType !in IMAGE_FILE_TYPES) return@mapNotNull null
+                    if (fileType !in IMAGE_FILE_TYPES ||
+                        ChatMessageComposer.isBlockedFile(file)
+                    ) {
+                        return@mapNotNull null
+                    }
                     val preview = file.optJSONObject("filePreview")
                     preview?.optString("previewUrl", "")?.ifEmpty { null }
                 }

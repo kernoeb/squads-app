@@ -2,6 +2,8 @@ package com.squads.app.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
@@ -75,7 +77,13 @@ object AppModule {
     ): SquadsDatabase =
         Room
             .databaseBuilder(context, SquadsDatabase::class.java, "squads.db")
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            .addMigrations(
+                object : Migration(3, 4) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE messages ADD COLUMN fileNoticesHtml TEXT NOT NULL DEFAULT ''")
+                    }
+                },
+            ).fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
     @Provides

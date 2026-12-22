@@ -68,6 +68,7 @@ fun ChatMessage.toEntity(chatId: String): ChatMessageEntity =
                     }
                 }.toString(),
         imageUrlsJson = JSONArray(imageUrls).toString(),
+        fileNoticesHtml = fileNoticesHtml,
         replyToName = replyToName,
         replyToPreview = replyToPreview,
         isEdited = isEdited,
@@ -85,6 +86,7 @@ fun ChatMessageEntity.toDomain(): ChatMessage =
         isFromMe = isFromMe,
         reactions = parseReactionsJson(reactionsJson),
         imageUrls = jsonArrayToStringList(imageUrlsJson),
+        fileNoticesHtml = fileNoticesHtml,
         replyToName = replyToName,
         replyToPreview = replyToPreview,
         isEdited = isEdited,

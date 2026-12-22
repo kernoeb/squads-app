@@ -38,6 +38,7 @@ data class ChatMessage(
     // The id this app sent with the message. Teams echoes it back, so a sent message
     // can be matched to its local copy. Not stored in Room.
     val clientMessageId: String = "",
+    val fileNoticesHtml: String = "",
 )
 
 data class Reaction(
