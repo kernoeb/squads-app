@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -90,8 +92,10 @@ import com.squads.app.ui.components.rememberShowSkeleton
 import com.squads.app.ui.navigation.MailList
 import com.squads.app.ui.theme.BottomNavHeight
 import com.squads.app.viewmodel.MailViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -335,16 +339,39 @@ private fun MailRow(
 fun MailDetailScreen(
     mail: MailMessage,
     onBack: () -> Unit,
+    statusMessages: Flow<String>,
+    updatingRead: Boolean,
+    needsDeleteConfirmation: suspend () -> Boolean?,
+    onDelete: (Boolean) -> Unit,
     isBodyLoading: Boolean = false,
     httpClient: OkHttpClient? = null,
     authToken: String? = null,
     downloadingAttachmentId: String? = null,
     onToggleRead: () -> Unit = {},
     onArchive: () -> Unit = {},
-    onDelete: () -> Unit = {},
     onAttachmentClick: (MailAttachment) -> Unit = {},
 ) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(statusMessages) { statusMessages.collect { snackbar.showSnackbar(it) } }
+    val scope = rememberCoroutineScope()
+    var checkingDelete by remember(mail.id) { mutableStateOf(false) }
+    var confirmDelete by remember(mail.id) { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete permanently?") },
+            text = { Text("This email will be permanently deleted. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete(true)
+                }) { Text("Delete permanently") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(mail.subject, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -354,7 +381,7 @@ fun MailDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onToggleRead) {
+                    IconButton(onClick = onToggleRead, enabled = !isBodyLoading && !updatingRead) {
                         Icon(
                             if (mail.isRead) Icons.Default.MarkEmailUnread else Icons.Default.MarkEmailRead,
                             contentDescription = if (mail.isRead) "Mark as unread" else "Mark as read",
@@ -363,7 +390,22 @@ fun MailDetailScreen(
                     IconButton(onClick = onArchive) {
                         Icon(Icons.Default.Archive, contentDescription = "Archive")
                     }
-                    IconButton(onClick = onDelete) {
+                    IconButton(
+                        enabled = !checkingDelete,
+                        onClick = {
+                            if (!checkingDelete) {
+                                checkingDelete = true
+                                scope.launch {
+                                    when (needsDeleteConfirmation()) {
+                                        true -> confirmDelete = true
+                                        false -> onDelete(false)
+                                        null -> Unit
+                                    }
+                                    checkingDelete = false
+                                }
+                            }
+                        },
+                    ) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete")
                     }
                 },
@@ -431,7 +473,7 @@ fun MailDetailScreen(
             }
 
             when {
-                isBodyLoading -> {
+                isBodyLoading && mail.body.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,

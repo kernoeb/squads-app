@@ -290,7 +290,8 @@ class TeamsApiClient
             method: String,
             url: String,
             bodyJson: String? = null,
-        ): ByteArray =
+            destination: java.io.OutputStream? = null,
+        ): Unit =
             withContext(Dispatchers.IO) {
                 val token = getToken(SCOPE_GRAPH, tenantOverride = null)
                 val builder =
@@ -302,9 +303,9 @@ class TeamsApiClient
                         .header("User-Agent", USER_AGENT)
                 httpClient.newCall(builder.build()).execute().use { response ->
                     if (!response.isSuccessful) {
-                        throw HttpException.fromResponse(response.code, response.body.string())
+                        throw HttpException.fromResponse(response.code, response.peekBody(8192).string())
                     }
-                    response.body.bytes()
+                    if (destination != null) response.body.byteStream().copyTo(destination)
                 }
             }
 

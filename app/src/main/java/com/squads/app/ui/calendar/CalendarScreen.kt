@@ -181,13 +181,15 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
             }
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = BottomNavHeight + systemNavInset + 8.dp),
-        )
+        if (selectedEvent == null) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = BottomNavHeight + systemNavInset + 8.dp),
+            )
+        }
     }
 
     // Event detail bottom sheet
@@ -201,11 +203,14 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                     enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
                 ),
         ) {
-            EventDetailSheet(
-                event = event,
-                isResponding = isResponding,
-                onRespond = { response -> viewModel.respondToEvent(event, response) },
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                EventDetailSheet(
+                    event = event,
+                    isResponding = isResponding,
+                    onRespond = { response -> viewModel.respondToEvent(event, response) },
+                )
+                SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
+            }
         }
     }
 }

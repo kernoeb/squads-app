@@ -318,11 +318,14 @@ private fun MainApp(
                                 val authToken by mailViewModel.authToken.collectAsState()
                                 val openMailFailed by mailViewModel.openMailFailed.collectAsState()
                                 val downloadingAttachmentId by mailViewModel.downloadingAttachmentId.collectAsState()
+                                val readUpdates by mailViewModel.readUpdates.collectAsState()
                                 if (openMailFailed) {
                                     EmptyScreen(title = "Could not open this email", subtitle = "Check your connection and try again")
                                 } else if (selectedMail != null) {
                                     val mail = selectedMail!!
                                     MailDetailScreen(
+                                        statusMessages = mailViewModel.statusMessage,
+                                        updatingRead = mail.id in readUpdates,
                                         mail = mail,
                                         onBack = goBack,
                                         isBodyLoading = isDetailLoading,
@@ -331,7 +334,15 @@ private fun MainApp(
                                         downloadingAttachmentId = downloadingAttachmentId,
                                         onToggleRead = { mailViewModel.toggleRead(mail) },
                                         onArchive = { mailViewModel.moveMail(mail, archive = true, goBack = goBack) },
-                                        onDelete = { mailViewModel.moveMail(mail, archive = false, goBack = goBack) },
+                                        needsDeleteConfirmation = { mailViewModel.needsDeleteConfirmation(mail) },
+                                        onDelete = { confirmed ->
+                                            mailViewModel.moveMail(
+                                                mail,
+                                                archive = false,
+                                                permanentDeleteConfirmed = confirmed,
+                                                goBack = goBack,
+                                            )
+                                        },
                                         onAttachmentClick = { att ->
                                             mailViewModel.downloadAndOpenAttachment(context, mail.id, att)
                                         },

@@ -1,8 +1,10 @@
 package com.squads.app.data
 
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.OutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,7 +49,7 @@ class MailApi
                         } else {
                             "$GRAPH_BASE/me/messages"
                         }
-                    "$base?\$top=$limit&\$orderby=receivedDateTime desc&\$select=$SEARCH_FIELDS"
+                    "$base?\$top=$limit&\$orderby=receivedDateTime desc&\$select=$SEARCH_FIELDS,body"
                 }
             val page = JSONObject(api.graphGet(url))
             // A malformed response must not look like an authoritative empty folder.
@@ -73,49 +75,27 @@ class MailApi
 
         suspend fun getMailDetail(messageId: String): MailMessage {
             if (api.isDemoMode) return api.mockRepository.getMailDetail(messageId)
-            val json = JSONObject(api.graphGet("$GRAPH_BASE/me/messages/$messageId?\$expand=attachments"))
+            // Expanding all contentBytes here would buffer even large downloadable files as Base64.
+            val url = "$GRAPH_BASE/me/messages/$messageId"
+            val json = JSONObject(api.graphGet("$url?\$expand=attachments(\$select=id,name,size,contentType,isInline)"))
             val mail = parseMailMessage(json)
             val attachmentsArr = json.optJSONArray("attachments") ?: return mail
-            val cidMap = mutableMapOf<String, String>()
-            val visibleAttachments = mutableListOf<MailAttachment>()
-            for (att in attachmentsArr.objects()) {
-                if (!isFileAttachment(att)) continue
-                val isInline = att.optBoolean("isInline", false)
-                if (isInline) {
-                    val contentId = att.optString("contentId", "").ifEmpty { continue }
-                    val contentType = att.optString("contentType", "image/png")
-                    val contentBytes = att.optString("contentBytes", "").ifEmpty { continue }
-                    cidMap[contentId] = "data:$contentType;base64,$contentBytes"
-                } else {
-                    val attId = att.optString("id", "").ifEmpty { continue }
-                    visibleAttachments +=
-                        MailAttachment(
-                            id = attId,
-                            name = att.optString("name", "Attachment"),
-                            contentType = att.optString("contentType", "application/octet-stream"),
-                            size = att.optLong("size", 0L),
-                            isInline = false,
-                        )
-                }
+            return resolveAttachments(mail, attachmentsArr) { id ->
+                JSONObject(api.graphGet("$url/attachments/$id"))
             }
-            val body =
-                if (cidMap.isEmpty()) {
-                    mail.body
-                } else {
-                    CID_REGEX.replace(mail.body) { match ->
-                        cidMap[match.groupValues[1]] ?: match.value
-                    }
-                }
-            return mail.copy(body = body, attachments = visibleAttachments)
         }
 
         suspend fun downloadAttachment(
             messageId: String,
             attachmentId: String,
-        ): ByteArray {
-            if (api.isDemoMode) return "Demo attachment content".toByteArray()
+            destination: OutputStream,
+        ) {
+            if (api.isDemoMode) {
+                destination.write("Demo attachment content".toByteArray())
+                return
+            }
             val url = "$GRAPH_BASE/me/messages/$messageId/attachments/$attachmentId/\$value"
-            return api.graphRequest("GET", url)
+            api.graphRequest("GET", url, destination = destination)
         }
 
         suspend fun setRead(
@@ -158,37 +138,93 @@ class MailApi
 
         suspend fun getGraphToken(): String? = api.getHomeGraphToken()
 
-        private fun parseMailMessage(
-            m: JSONObject,
-            folderId: String = "",
-        ): MailMessage {
-            val from = m.optJSONObject("from")?.optJSONObject("emailAddress")
-            val toList =
-                (m.optJSONArray("toRecipients") ?: JSONArray())
-                    .objects()
-                    .map { it.optJSONObject("emailAddress")?.optString("address", "") ?: "" }
-
-            return MailMessage(
-                id = m.optString("id"),
-                subject = m.optString("subject", "(No subject)"),
-                bodyPreview = m.optString("bodyPreview", ""),
-                body = m.optJSONObject("body")?.optString("content", "") ?: "",
-                fromName = from?.optString("name", "Unknown") ?: "Unknown",
-                fromAddress = from?.optString("address", "") ?: "",
-                toRecipients = toList,
-                receivedDateTime = parseTimestamp(m.optString("receivedDateTime", "")),
-                isRead = m.optBoolean("isRead", true),
-                isDraft = m.optBoolean("isDraft", false),
-                hasAttachments = m.optBoolean("hasAttachments", false),
-                importance = MailImportance.fromString(m.optString("importance", "normal")),
-                folderId = m.optString("parentFolderId", folderId),
-            )
-        }
-
         companion object {
+            internal suspend fun resolveAttachments(
+                mail: MailMessage,
+                attachmentsArr: JSONArray,
+                loadInline: suspend (String) -> JSONObject,
+            ): MailMessage {
+                val referenced = CID_REGEX.findAll(mail.body).map { it.groupValues[1] }.toSet()
+                var inlineBudget = 4L * 1024 * 1024
+                val cidMap = mutableMapOf<String, String>()
+                val visibleAttachments = mutableListOf<MailAttachment>()
+                for (att in attachmentsArr.objects()) {
+                    if (!isFileAttachment(att)) continue
+                    val attId = att.str("id")
+                    if (attId.isBlank()) continue
+                    val contentType = att.str("contentType", "application/octet-stream")
+                    val size = att.optLong("size", 0L)
+                    if (att.optBoolean("isInline") &&
+                        contentType.startsWith("image/") &&
+                        size in 1..inlineBudget &&
+                        referenced.isNotEmpty()
+                    ) {
+                        val inline =
+                            try {
+                                loadInline(attId)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        val cid = inline?.str("contentId")?.trim('<', '>')
+                        val bytes = inline?.str("contentBytes")
+                        if (cid != null && cid in referenced && !bytes.isNullOrEmpty()) {
+                            cidMap[cid] = "data:$contentType;base64,$bytes"
+                            inlineBudget -= size
+                            continue
+                        }
+                    }
+                    visibleAttachments +=
+                        MailAttachment(
+                            id = attId,
+                            name = att.optString("name", "Attachment"),
+                            contentType = contentType,
+                            size = size,
+                            isInline = false,
+                        )
+                }
+                val body =
+                    if (cidMap.isEmpty()) {
+                        mail.body
+                    } else {
+                        CID_REGEX.replace(mail.body) { match ->
+                            cidMap[match.groupValues[1]] ?: match.value
+                        }
+                    }
+                return mail.copy(body = body, attachments = visibleAttachments)
+            }
+
+            internal fun parseMailMessage(
+                m: JSONObject,
+                folderId: String = "",
+            ): MailMessage {
+                val from = m.optJSONObject("from")?.optJSONObject("emailAddress")
+                val toList =
+                    (m.optJSONArray("toRecipients") ?: JSONArray())
+                        .objects()
+                        .map { it.optJSONObject("emailAddress")?.optString("address", "") ?: "" }
+
+                return MailMessage(
+                    id = m.optString("id"),
+                    subject = m.optString("subject", "(No subject)"),
+                    bodyPreview = m.optString("bodyPreview", ""),
+                    body = m.optJSONObject("body")?.optString("content", "") ?: "",
+                    fromName = from?.optString("name", "Unknown") ?: "Unknown",
+                    fromAddress = from?.optString("address", "") ?: "",
+                    toRecipients = toList,
+                    receivedDateTime = parseTimestamp(m.optString("receivedDateTime", "")),
+                    isRead = m.optBoolean("isRead", true),
+                    isDraft = m.optBoolean("isDraft", false),
+                    hasAttachments = m.optBoolean("hasAttachments", false),
+                    importance = MailImportance.fromString(m.optString("importance", "normal")),
+                    folderId = m.optString("parentFolderId", folderId),
+                )
+            }
+
             private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
             private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
-            private val CID_REGEX = Regex("""cid:([^"'\s)]+)""")
+            private val CID_REGEX = Regex("""cid:([^"'\s)]+)""", RegexOption.IGNORE_CASE)
             private val SEARCH_SPECIAL = Regex("""["\\]""")
             private const val SEARCH_FIELDS =
                 "id,subject,bodyPreview,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,importance,parentFolderId"
