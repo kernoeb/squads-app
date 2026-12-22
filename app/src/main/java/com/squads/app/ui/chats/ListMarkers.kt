@@ -11,12 +11,20 @@ import com.squads.app.data.LIST_NUMBER_MARK
 
 private val NUMBER_PREFIX = Regex("^(\\d+)\\.$LIST_NUMBER_MARK")
 
+// Teams' bullets for the first, second and deeper levels.
+private val BULLETS = listOf("•", "◦", "▪")
+
+internal const val QUOTE_PRIORITY = 200
+private const val LIST_PRIORITY = 100
+
 // Html.fromHtml draws every list item with a small bullet and no indent for wrapped lines.
 // Each item gets a margin as wide as its marker instead: its number, or a bullet.
 internal fun Spanned.withListMarkers(markerWidthPx: Int): Spanned {
     val bullets = getSpans(0, length, BulletSpan::class.java)
     if (bullets.isEmpty()) return this
     val out = SpannableStringBuilder(this)
+    val depths = bullets.associateWith { nestingDepth(it, bullets) }
+    val markers = mutableListOf<Any>()
     // From the end, so removing a number prefix does not move the items still to do.
     for (bullet in bullets.sortedByDescending { out.getSpanStart(it) }) {
         val start = out.getSpanStart(bullet)
@@ -24,10 +32,14 @@ internal fun Spanned.withListMarkers(markerWidthPx: Int): Spanned {
         val flags = out.getSpanFlags(bullet)
         out.removeSpan(bullet)
         val prefix = NUMBER_PREFIX.find(out.subSequence(start, end))
-        val marker = prefix?.let { "${it.groupValues[1]}." } ?: "•"
+        val marker = prefix?.let { "${it.groupValues[1]}." } ?: BULLETS[depths.getValue(bullet).coerceAtMost(BULLETS.lastIndex)]
         if (prefix != null) out.delete(start, start + prefix.value.length)
-        out.setSpan(ListMarkerSpan(marker, markerWidthPx), start, end - (prefix?.value?.length ?: 0), flags)
+        val span = ListMarkerSpan(marker, markerWidthPx)
+        out.setSpan(span, start, end - (prefix?.value?.length ?: 0), flags)
+        markers += span
     }
+    // An item's span holds its sub-list, so the outer marker must be drawn first, at the left.
+    out.drawOuterFirst(markers, LIST_PRIORITY)
     return out
 }
 

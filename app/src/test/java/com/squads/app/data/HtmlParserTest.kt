@@ -248,6 +248,19 @@ class HtmlParserTest {
     }
 
     @Test
+    fun `parseContentBlocks marks inline code but not code blocks`() {
+        val text =
+            (
+                HtmlParser
+                    .parseContentBlocks(
+                        "<div>Run <code>gradle</code></div><pre><code>a</code></pre>",
+                    ).single() as ContentBlock.Text
+            ).html
+        assertTrue("<tt>${CODE_MARK}gradle$CODE_MARK</tt>" in text) { text }
+        assertEquals(2, text.count { it == CODE_MARK }) { text }
+    }
+
+    @Test
     fun `parseContentBlocks marks the end of each paragraph with text`() {
         val text = (HtmlParser.parseContentBlocks("<p>One</p><p>&nbsp;</p><p>Two</p>").single() as ContentBlock.Text).html
         assertEquals("<p>One$PARAGRAPH_END_MARK</p><p>&nbsp;</p><p>Two$PARAGRAPH_END_MARK</p>", text)

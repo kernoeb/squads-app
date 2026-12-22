@@ -35,6 +35,9 @@ private val CLOSED_ENTITY = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-
 // Invisible separator after a list item's number, so the bubble can tell it from text the sender typed.
 const val LIST_NUMBER_MARK = '\u2063'
 
+// Invisible marks around inline code, where the bubble draws its background.
+const val CODE_MARK = '\u2062'
+
 // Invisible mark at the end of each paragraph, where the bubble adds the small gap Teams shows.
 const val PARAGRAPH_END_MARK = '\u2064'
 
@@ -257,6 +260,11 @@ object HtmlParser {
     // Html.fromHtml does not know <pre>: it would join all lines of a code block and
     // drop the indentation.
     private fun keepCodeLayout(doc: Document) {
+        for (code in doc.select("code")) {
+            if (code.parents().any { it.tagName() == "pre" || it.tagName() == "codeblock" }) continue
+            code.prependChild(TextNode(CODE_MARK.toString()))
+            code.appendChild(TextNode(CODE_MARK.toString()))
+        }
         for (pre in doc.select("pre, codeblock")) {
             for (textNode in pre.codeTextNodes()) {
                 textNode.wholeText.split(LINE_END).forEachIndexed { i, line ->

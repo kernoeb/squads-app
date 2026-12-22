@@ -17,12 +17,8 @@ internal fun Spanned.withQuoteBars(
     gapPx: Int,
 ): Spanned {
     val out = replaceSpans(QuoteSpan::class.java) { QuoteBarSpan(color, barWidthPx, gapPx) } as? Spannable ?: return this
-    // Html.fromHtml adds a quote after the list items inside it, so the items' markers would be drawn
-    // first and push the bar to the right. A higher priority puts the bar first, at the left edge.
-    for (bar in out.getSpans(0, out.length, QuoteBarSpan::class.java)) {
-        val flags = (out.getSpanFlags(bar) and Spanned.SPAN_PRIORITY.inv()) or (1 shl Spanned.SPAN_PRIORITY_SHIFT)
-        out.setSpan(bar, out.getSpanStart(bar), out.getSpanEnd(bar), flags)
-    }
+    // Above the list markers, so a list inside a quote does not push the bar to the right.
+    out.drawOuterFirst(out.getSpans(0, out.length, QuoteBarSpan::class.java).toList(), QUOTE_PRIORITY)
     return out
 }
 
