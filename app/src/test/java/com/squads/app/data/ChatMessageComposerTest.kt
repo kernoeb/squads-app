@@ -61,6 +61,14 @@ class ChatMessageComposerTest {
         assertTrue(html.contains("⚠ app-release.apk"))
         // Unblocked images are handled by parseFileAttachmentImages, not duplicated here.
         assertFalse(html.contains("photo.png"))
+        assertEquals(
+            listOf(
+                SharedFile("report.pdf", "https://contoso.sharepoint.com/report.pdf", isBlocked = false),
+                SharedFile("app-release.apk", null, isBlocked = true),
+            ),
+            ChatMessageComposer.sharedFiles(html),
+        )
+        assertEquals(listOf("pdf", "apk"), ChatMessageComposer.sharedFiles(html).map { it.kind })
     }
 
     @Test

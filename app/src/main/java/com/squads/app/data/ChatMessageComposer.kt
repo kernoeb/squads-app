@@ -19,6 +19,20 @@ data class ComposedChatMessage(
     val imageUrls: List<String>,
 )
 
+/** A file shared in a message, as its chip shows it. Without a [url] it cannot be opened. */
+data class SharedFile(
+    val name: String,
+    val url: String?,
+    val isBlocked: Boolean,
+) {
+    val kind: String get() =
+        name
+            .substringAfterLast('.', "")
+            .takeIf { it.length in 1..5 }
+            .orEmpty()
+            .lowercase()
+}
+
 /**
  * Pure builder & parser for Teams `RichText/Html` messages with replies, inline AMS images,
  * and non-image / security-blocked file attachments from `properties.files`.
@@ -143,6 +157,26 @@ object ChatMessageComposer {
 
         return htmlParts.joinToString("")
     }
+
+    /** Reads back the files of [parseNonImageFiles], which Room stores as HTML. */
+    fun sharedFiles(fileNoticesHtml: String): List<SharedFile> =
+        if (fileNoticesHtml.isBlank()) {
+            emptyList()
+        } else {
+            Jsoup.parse(fileNoticesHtml).select("p").map { p ->
+                val blocked = p.selectFirst("strong")
+                SharedFile(
+                    name =
+                        (blocked ?: p)
+                            .text()
+                            .removePrefix("⚠")
+                            .removePrefix("📎")
+                            .trim(),
+                    url = p.selectFirst("a[href]")?.attr("href"),
+                    isBlocked = blocked != null,
+                )
+            }
+        }
 
     /** Copies the files and image references of [original] into an [edit], which would otherwise leave them out. */
     internal fun keepAttachments(

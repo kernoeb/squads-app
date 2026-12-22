@@ -100,6 +100,14 @@ class MockRepository
                             timestamp = now.minusMinutes(45),
                         ),
                         ChatMessage(
+                            id = "m6",
+                            content = "Here's the API spec",
+                            senderName = "Alice Martin",
+                            senderId = "alice",
+                            timestamp = now.minusMinutes(44),
+                            fileNoticesHtml = "<p>📎 API-spec.pdf</p>",
+                        ),
+                        ChatMessage(
                             id = "m4",
                             content = "Sure, just writing tests now",
                             senderName = "You",

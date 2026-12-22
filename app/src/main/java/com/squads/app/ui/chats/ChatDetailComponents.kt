@@ -3,6 +3,7 @@ package com.squads.app.ui.chats
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.text.Html
 import android.text.method.LinkMovementMethod
 import android.view.MotionEvent
@@ -72,6 +73,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import com.squads.app.R
 import com.squads.app.data.ChatMessage
+import com.squads.app.data.ChatMessageComposer
 import com.squads.app.data.ContentBlock
 import com.squads.app.data.HtmlParser
 import com.squads.app.data.QUICK_REACTIONS
@@ -79,6 +81,7 @@ import com.squads.app.data.toTimeString
 import com.squads.app.data.trimKeepingIndent
 import com.squads.app.ui.components.Avatar
 import com.squads.app.ui.components.ReactionChip
+import com.squads.app.ui.mail.openExternalLink
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -296,7 +299,7 @@ fun MessageRow(
                             },
                     )
                     Text(
-                        msg.timestamp.toTimeString(),
+                        msg.timestamp.toTimeString() + if (msg.isEdited) " · Edited" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = subtitleColor,
                     )
@@ -344,7 +347,7 @@ fun MessageRow(
             }
 
             val contentBlocks =
-                remember(msg.id, msg.contentHtml, msg.content, msg.imageUrls, msg.fileNoticesHtml) {
+                remember(msg.id, msg.contentHtml, msg.content, msg.imageUrls) {
                     val parsed = HtmlParser.messageBlocks(msg.contentHtml, msg.content, msg.imageUrls)
                     buildList {
                         addAll(parsed)
@@ -352,7 +355,6 @@ fun MessageRow(
                         if (msg.isFromMe && msg.id.startsWith("local-")) {
                             msg.imageUrls.filter { it.startsWith("content://") }.forEach { add(ContentBlock.Image(it)) }
                         }
-                        if (msg.fileNoticesHtml.isNotBlank()) add(ContentBlock.Text(msg.fileNoticesHtml))
                     }
                 }
 
@@ -410,8 +412,23 @@ fun MessageRow(
                 }
             }
 
-            if (msg.isEdited) {
-                Text("Edited", style = MaterialTheme.typography.labelSmall, color = subtitleColor)
+            val files = remember(msg.fileNoticesHtml) { ChatMessageComposer.sharedFiles(msg.fileNoticesHtml) }
+            files.forEach { file ->
+                FileChip(
+                    file = file,
+                    onClick = { file.url?.let { openExternalLink(context, Uri.parse(it)) } },
+                    onLongClick = { longPress() },
+                )
+            }
+
+            // Only the first message of a group has a header to show it in.
+            if (msg.isEdited && !isFirstInGroup) {
+                Text(
+                    "Edited",
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtitleColor,
+                )
             }
 
             // Reactions
