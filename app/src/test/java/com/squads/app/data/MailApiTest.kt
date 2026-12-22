@@ -2,7 +2,9 @@ package com.squads.app.data
 
 import com.squads.app.data.db.toDomain
 import com.squads.app.data.db.toEntity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,6 +64,33 @@ class MailApiTest {
             // The image too large to inline stays a chip, and the body gets no broken cid: link.
             assertFalse(resolved.body.contains("cid:"))
             assertEquals(listOf("unused", "missing", "document", "large"), resolved.attachments.map { it.id })
+        }
+
+    @Test
+    fun `inline images load in parallel`() =
+        runBlocking {
+            val mail = MailApi.parseMailMessage(JSONObject()).copy(body = """<img src="cid:a"><img src="cid:b">""")
+
+            fun file(id: String) =
+                JSONObject()
+                    .put("@odata.type", "#microsoft.graph.fileAttachment")
+                    .put("id", id)
+                    .put("isInline", true)
+                    .put("size", 100)
+                    .put("contentType", "image/png")
+            val bothStarted = CompletableDeferred<Unit>()
+            var started = 0
+            val resolved =
+                withTimeout(5_000) {
+                    MailApi.resolveAttachments(mail, JSONArray().put(file("a")).put(file("b"))) { id ->
+                        // Each load waits for the other one to start, so a one-at-a-time loop would time out.
+                        if (++started == 2) bothStarted.complete(Unit)
+                        bothStarted.await()
+                        JSONObject().put("contentId", id).put("contentBytes", "AQID")
+                    }
+                }
+            assertFalse(resolved.body.contains("cid:"))
+            assertTrue(resolved.attachments.isEmpty())
         }
 
     @Test

@@ -1,6 +1,11 @@
 package com.squads.app.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -145,42 +150,60 @@ class MailApi
                 loadInline: suspend (String) -> JSONObject,
             ): MailMessage {
                 val referenced = CID_REGEX.findAll(mail.body).map { it.groupValues[1] }.toSet()
+                val files =
+                    attachmentsArr.objects().filter { isFileAttachment(it) && it.str("id").isNotBlank() }
+                // Pick what to fetch first, in mail order, so the size budget does not depend on timing.
                 var inlineBudget = 4L * 1024 * 1024
+                val toFetch =
+                    if (referenced.isEmpty()) {
+                        emptySet()
+                    } else {
+                        files
+                            .filter { att ->
+                                val size = att.optLong("size", 0L)
+                                // Some clients label body images application/octet-stream, so the type is not checked.
+                                (att.optBoolean("isInline") && size in 1..inlineBudget).also { if (it) inlineBudget -= size }
+                            }.map { it.str("id") }
+                            .toSet()
+                    }
+                val gate = Semaphore(MAX_PARALLEL_INLINE)
+                val fetched =
+                    coroutineScope {
+                        toFetch
+                            .map { id ->
+                                async {
+                                    gate.withPermit {
+                                        id to
+                                            try {
+                                                loadInline(id)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                    }
+                                }
+                            }.awaitAll()
+                            .toMap()
+                    }
                 val cidMap = mutableMapOf<String, String>()
                 val visibleAttachments = mutableListOf<MailAttachment>()
-                for (att in attachmentsArr.objects()) {
-                    if (!isFileAttachment(att)) continue
+                for (att in files) {
                     val attId = att.str("id")
-                    if (attId.isBlank()) continue
                     val contentType = att.str("contentType", "application/octet-stream")
-                    val size = att.optLong("size", 0L)
-                    // Some clients label body images application/octet-stream, so the type is not checked.
-                    if (att.optBoolean("isInline") &&
-                        size in 1..inlineBudget &&
-                        referenced.isNotEmpty()
-                    ) {
-                        val inline =
-                            try {
-                                loadInline(attId)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                null
-                            }
-                        val cid = inline?.str("contentId")?.trim('<', '>')
-                        val bytes = inline?.str("contentBytes")
-                        if (cid != null && cid in referenced && !bytes.isNullOrEmpty()) {
-                            cidMap[cid] = "data:$contentType;base64,$bytes"
-                            inlineBudget -= size
-                            continue
-                        }
+                    val inline = fetched[attId]
+                    val cid = inline?.str("contentId")?.trim('<', '>')
+                    val bytes = inline?.str("contentBytes")
+                    if (cid != null && cid in referenced && !bytes.isNullOrEmpty()) {
+                        cidMap[cid] = "data:$contentType;base64,$bytes"
+                        continue
                     }
                     visibleAttachments +=
                         MailAttachment(
                             id = attId,
                             name = att.optString("name", "Attachment"),
                             contentType = contentType,
-                            size = size,
+                            size = att.optLong("size", 0L),
                             isInline = false,
                         )
                 }
@@ -225,6 +248,7 @@ class MailApi
 
             private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
             private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
+            private const val MAX_PARALLEL_INLINE = 4
             private const val BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
             private val CID_REGEX = Regex("""cid:([^"'\s)]+)""", RegexOption.IGNORE_CASE)
             private val SEARCH_SPECIAL = Regex("""["\\]""")
