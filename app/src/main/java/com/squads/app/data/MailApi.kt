@@ -149,7 +149,7 @@ class MailApi
                 attachmentsArr: JSONArray,
                 loadInline: suspend (String) -> JSONObject,
             ): MailMessage {
-                val referenced = CID_REGEX.findAll(mail.body).map { it.groupValues[1] }.toSet()
+                val referenced = CID_REGEX.findAll(mail.body).map { it.groupValues[2] }.toSet()
                 val files =
                     attachmentsArr.objects().filter { isFileAttachment(it) && it.str("id").isNotBlank() }
                 // Pick what to fetch first, in mail order, so the size budget does not depend on timing.
@@ -213,7 +213,7 @@ class MailApi
                         mail.body
                     } else {
                         CID_REGEX.replace(mail.body) { match ->
-                            cidMap[match.groupValues[1]] ?: BLANK_IMAGE
+                            match.groupValues[1] + (cidMap[match.groupValues[2]] ?: BLANK_IMAGE)
                         }
                     }
                 return mail.copy(body = body, attachments = visibleAttachments)
@@ -250,7 +250,13 @@ class MailApi
             private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
             private const val MAX_PARALLEL_INLINE = 4
             private const val BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-            private val CID_REGEX = Regex("""cid:([^"'\s)]+)""", RegexOption.IGNORE_CASE)
+
+            // Only where an image is loaded: "CID:12345" in the text of an email is not an image.
+            private val CID_REGEX =
+                Regex(
+                    """(\b(?:src|background)\s*=\s*["']?|url\(\s*["']?)cid:([^"'\s)>]+)""",
+                    RegexOption.IGNORE_CASE,
+                )
             private val SEARCH_SPECIAL = Regex("""["\\]""")
             private const val SEARCH_FIELDS =
                 "id,subject,bodyPreview,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,importance,parentFolderId"

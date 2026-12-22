@@ -457,8 +457,8 @@ class TrouterClient
                         _events.tryEmit(Event.Typing(chatId, sender))
                     }
                     resourceType == "NewMessage" && messageType in SHOWN_MESSAGE_TYPES -> {
-                        val rawContent = resource.optString("content", "")
-                        val preview = HtmlParser.parseMessage(rawContent).text.take(200)
+                        // Same reading as in the chat, so an app card shows its text and not Teams' placeholder.
+                        val preview = HtmlParser.parseMessage(with(api) { resource.contentHtml() }).text.take(200)
                         val senderMri = resource.optString("from", "").substringAfterLast("/")
                         _events.tryEmit(
                             Event.NewMessage(

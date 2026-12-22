@@ -332,9 +332,19 @@ object HtmlParser {
         for (ol in doc.select("ol").reversed()) {
             val first = ol.attr("start").toIntOrNull() ?: 1
             ol.children().filter { it.tagName() == "li" }.forEachIndexed { i, li ->
-                li.prependChild(TextNode("${first + i}.$LIST_NUMBER_MARK"))
+                firstBlockIn(li).prependChild(TextNode("${first + i}.$LIST_NUMBER_MARK"))
             }
             ol.removeAttr("start").tagName("ul")
+        }
+    }
+
+    // A <p> or <div> starts a new line, so a number left before it would stand alone on its own line.
+    private fun firstBlockIn(li: Element): Element {
+        var target = li
+        while (true) {
+            val first = target.childNodes().firstOrNull { it !is TextNode || !it.isBlank }
+            if (first !is Element || first.tagName() !in setOf("p", "div")) return target
+            target = first
         }
     }
 

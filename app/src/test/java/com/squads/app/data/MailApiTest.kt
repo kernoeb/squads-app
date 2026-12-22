@@ -67,6 +67,17 @@ class MailApiTest {
         }
 
     @Test
+    fun `cid in the text of an email is left alone`() =
+        runBlocking {
+            val body = """<p>Customer CID:12345, <a href="https://example.org/?cid:9">placid:x</a></p>"""
+            val images = """<img src="cid:gone"><img src=cid:gone><td background='cid:gone' style="background:url(cid:gone)">"""
+            val mail = MailApi.parseMailMessage(JSONObject()).copy(body = body + images)
+            val resolved = MailApi.resolveAttachments(mail, JSONArray()) { throw AssertionError("Unexpected fetch") }
+            assertTrue(resolved.body.startsWith(body)) { resolved.body }
+            assertFalse(resolved.body.contains("cid:gone"))
+        }
+
+    @Test
     fun `inline images load in parallel`() =
         runBlocking {
             val mail = MailApi.parseMailMessage(JSONObject()).copy(body = """<img src="cid:a"><img src="cid:b">""")

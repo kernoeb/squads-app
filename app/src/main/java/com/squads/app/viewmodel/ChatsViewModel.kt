@@ -34,7 +34,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -126,6 +128,7 @@ class ChatsViewModel
 
         // Message actions reach Teams in the order they were made: a quick add then take back must not arrive swapped.
         private val messageActionLock = Mutex()
+        private val messageActionJobs = mutableSetOf<Job>()
 
         // True while the search in the open chat loads older pages to find a match.
         private val _searchingOlder = MutableStateFlow(false)
@@ -186,7 +189,33 @@ class ChatsViewModel
             loadMyInfo()
             trouterClient.start()
             collectTrouterEvents()
+            keepOpenChatRead()
             observeAuthState()
+        }
+
+        // selectChat marks a chat as read once. A message can also arrive while its page is open, or before it is shown again.
+        private fun keepOpenChatRead() {
+            viewModelScope.launch {
+                combine(
+                    _chats,
+                    chatNotifier.activeChatId,
+                    chatNotifier.isAppInForeground,
+                    _messagesLoading,
+                ) { chats, activeId, inForeground, loading ->
+                    activeId.takeIf { inForeground && !loading && chats.any { it.id == activeId && it.isUnread } }
+                }.distinctUntilChanged().filterNotNull().collect { chatId ->
+                    try {
+                        val fresh = chatRepository.refreshMessages(chatId)
+                        if (chatNotifier.activeChatId.value != chatId || !chatNotifier.isAppInForeground.value) return@collect
+                        _messages.value = mergeWithOptimistic(fresh)
+                        chatRepository.markChatAsRead(chatId, fresh.lastOrNull()?.id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Marking the open chat as read failed", e)
+                    }
+                }
+            }
         }
 
         private fun observeAuthState() {
@@ -242,6 +271,9 @@ class ChatsViewModel
         }
 
         private fun cancelAllJobs() {
+            // An action that fails after sign-out would write its message back into the wiped database.
+            messageActionJobs.toList().forEach { it.cancel() }
+            messageActionJobs.clear()
             imageUploads.value.values.forEach { it.cancel() }
             imageUploads.value = emptyMap()
             _failedUploads.value = emptyMap()
@@ -372,12 +404,18 @@ class ChatsViewModel
             }
         }
 
+        // The push service keeps the process alive, so polls would run all day. An overdue one runs as soon as the app is back.
+        private suspend fun awaitForeground() {
+            chatNotifier.isAppInForeground.first { it }
+        }
+
         private fun startChatPolling() {
             chatPollingJob?.cancel()
             chatPollingJob =
                 viewModelScope.launch {
                     while (isActive) {
                         delay(if (trouterClient.isConnected.value) 60_000 else 15_000)
+                        awaitForeground()
                         if (!networkMonitor.isOnline.value) continue
                         try {
                             chatRepository.refreshChats()
@@ -421,7 +459,7 @@ class ChatsViewModel
             openChatJob?.cancel()
             resetOlderMessages()
             _selectedChat.value = chat
-            chatNotifier.activeChatId = chat.id
+            chatNotifier.activeChatId.value = chat.id
             chatNotifier.cancelForChat(chat.id)
             _messages.value = emptyList()
             _messagesLoading.value = true
@@ -616,6 +654,7 @@ class ChatsViewModel
                 viewModelScope.launch {
                     while (isActive) {
                         delay(if (trouterClient.isConnected.value) 30_000 else 10_000)
+                        awaitForeground()
                         if (!networkMonitor.isOnline.value) continue
                         try {
                             val fresh = chatRepository.refreshMessages(chatId)
@@ -641,6 +680,7 @@ class ChatsViewModel
                     }
                     while (isActive) {
                         delay(300_000)
+                        awaitForeground()
                         if (!networkMonitor.isOnline.value) continue
                         fetchPresences()
                     }
@@ -688,19 +728,19 @@ class ChatsViewModel
         fun stopMessagePolling() {
             messagePollingJob?.cancel()
             messagePollingJob = null
-            chatNotifier.activeChatId = null
+            chatNotifier.activeChatId.value = null
         }
 
         /** Stops polling only if [chatId] is still the open chat, so a page that closes late cannot stop the next one. */
         fun stopMessagePolling(chatId: String) {
-            if (chatNotifier.activeChatId == chatId) chatNotifier.activeChatId = null
+            if (chatNotifier.activeChatId.value == chatId) chatNotifier.activeChatId.value = null
             if (_selectedChat.value?.id == chatId) stopMessagePolling()
         }
 
         /** Restarts polling for the open chat when its page comes back, for example after a screen rotation. */
         fun resumeMessagePolling(chatId: String) {
             if (_selectedChat.value?.id == chatId) {
-                chatNotifier.activeChatId = chatId
+                chatNotifier.activeChatId.value = chatId
                 chatNotifier.cancelForChat(chatId)
                 if (messagePollingJob?.isActive != true) startMessagePolling(chatId)
             }
@@ -919,6 +959,8 @@ class ChatsViewModel
         ) {
             replaceShown(before.id, updated)
             viewModelScope.launch {
+                val job = checkNotNull(coroutineContext[Job])
+                messageActionJobs += job
                 try {
                     messageActionLock.withLock {
                         if (updated != null) {
@@ -935,6 +977,8 @@ class ChatsViewModel
                     if (_selectedChat.value?.id == chatId) undoShown(before, updated)
                     runCatching { chatRepository.insertLocalMessage(chatId, before) }
                     _actionError.tryEmit(failure)
+                } finally {
+                    messageActionJobs -= job
                 }
             }
         }

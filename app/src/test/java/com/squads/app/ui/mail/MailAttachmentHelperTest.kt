@@ -58,6 +58,16 @@ class MailAttachmentHelperTest {
     }
 
     @Test
+    fun `a generic content type is replaced by the one of the file extension`() {
+        val byExtension = { ext: String -> if (ext == "pdf") "application/pdf" else null }
+        assertEquals("application/pdf", MailAttachmentHelper.mimeTypeFor("application/octet-stream", "PDF", byExtension))
+        assertEquals("application/pdf", MailAttachmentHelper.mimeTypeFor("", "pdf", byExtension))
+        assertEquals("image/png", MailAttachmentHelper.mimeTypeFor("image/png; name=a.png", "pdf", byExtension))
+        assertEquals("application/octet-stream", MailAttachmentHelper.mimeTypeFor("application/octet-stream", "xyz", byExtension))
+        assertEquals("*/*", MailAttachmentHelper.mimeTypeFor("", "", byExtension))
+    }
+
+    @Test
     fun `session cleanup removes only attachments and invalidates unfinished downloads`(
         @TempDir cache: File,
     ) {

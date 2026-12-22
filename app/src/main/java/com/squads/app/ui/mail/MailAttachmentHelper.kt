@@ -2,6 +2,7 @@ package com.squads.app.ui.mail
 
 import android.content.Context
 import android.content.Intent
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.OutputStream
@@ -54,7 +55,7 @@ object MailAttachmentHelper {
     ): Boolean {
         if (generation != downloadGeneration) return false
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-        val mime = contentType.ifBlank { "*/*" }
+        val mime = mimeTypeFor(contentType, outFile.extension) { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
         val viewIntent =
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
@@ -66,6 +67,17 @@ object MailAttachmentHelper {
         } catch (_: Exception) {
             false
         }
+    }
+
+    // Many mail clients label every file application/octet-stream, which no viewer app opens. The extension says more.
+    internal fun mimeTypeFor(
+        contentType: String,
+        extension: String,
+        fromExtension: (String) -> String?,
+    ): String {
+        val declared = contentType.substringBefore(';').trim().lowercase(Locale.US)
+        if (declared.isNotEmpty() && declared != "application/octet-stream") return declared
+        return fromExtension(extension.lowercase(Locale.US)) ?: declared.ifEmpty { "*/*" }
     }
 
     fun formatSize(bytes: Long): String =

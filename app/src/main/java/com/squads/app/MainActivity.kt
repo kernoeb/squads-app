@@ -74,15 +74,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        chatNotifier.isAppInForeground = true
-        chatNotifier.activeChatId?.let { chatNotifier.cancelForChat(it) }
+        chatNotifier.isAppInForeground.value = true
+        chatNotifier.activeChatId.value?.let { chatNotifier.cancelForChat(it) }
         trouterClient.setBackgroundMode(false)
         calendarSync.onAppStart()
     }
 
     override fun onStop() {
         super.onStop()
-        chatNotifier.isAppInForeground = false
+        chatNotifier.isAppInForeground.value = false
         trouterClient.setBackgroundMode(true)
     }
 

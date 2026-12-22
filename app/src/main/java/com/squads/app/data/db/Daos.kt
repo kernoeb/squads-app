@@ -66,14 +66,22 @@ interface MailDao {
 
     @Query(
         """DELETE FROM mail WHERE folderId = :folderId
+           AND (:newest IS NULL OR receivedDateTimeEpoch < :newest)
            AND (:oldest IS NULL OR receivedDateTimeEpoch > :oldest)
            AND id NOT IN (:ids)""",
     )
     suspend fun pruneMissingMail(
         folderId: String,
+        newest: Long?,
         oldest: Long?,
         ids: List<String>,
     )
+
+    @Query("SELECT COUNT(*) FROM mail WHERE folderId = :folderId AND id IN (:ids)")
+    suspend fun countCached(
+        folderId: String,
+        ids: List<String>,
+    ): Int
 
     @Transaction
     suspend fun refreshFirstPage(
@@ -81,10 +89,27 @@ interface MailDao {
         messages: List<MailMessageEntity>,
         hasMore: Boolean,
     ) {
-        // A timestamp can span pages. Only a complete folder can safely drop ties and older rows.
         if (hasMore && messages.isEmpty()) return
+        val ids = messages.map { it.id }
+        // With no row in common, mail is missing between this page and the cached rows: drop them, paging loads them again.
+        val keepOlder = hasMore && countCached(folderId, ids) > 0
+        // A timestamp can span pages, so rows that share the oldest one stay.
+        val oldest = if (keepOlder) messages.minOf { it.receivedDateTimeEpoch } else null
+        pruneMissingMail(folderId, newest = null, oldest = oldest, ids = ids)
+        insertMail(messages)
+    }
+
+    /** Saves an older page, and drops the cached rows in its time range that the server no longer has. */
+    @Transaction
+    suspend fun insertOlderPage(
+        folderId: String,
+        messages: List<MailMessageEntity>,
+        hasMore: Boolean,
+    ) {
+        if (messages.isEmpty()) return
+        val newest = messages.maxOf { it.receivedDateTimeEpoch }
         val oldest = if (hasMore) messages.minOf { it.receivedDateTimeEpoch } else null
-        pruneMissingMail(folderId, oldest, messages.map { it.id })
+        pruneMissingMail(folderId, newest, oldest, messages.map { it.id })
         insertMail(messages)
     }
 

@@ -1083,7 +1083,7 @@ class TeamsApiClient
             }
 
         // Chat service payloads spell the key "messagetype", channel and chat-list ones "messageType".
-        private fun JSONObject.contentHtml(): String {
+        internal fun JSONObject.contentHtml(): String {
             val type = str("messageType").ifEmpty { str("messagetype") }
             // A card we cannot read still shows its fallback text, so its thread or preview is not lost.
             if (type == MEDIA_CARD_TYPE) CardHtml.fromMediaCard(str("content"))?.let { return it }

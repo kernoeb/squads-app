@@ -29,10 +29,11 @@ class MailRepository
         ): String? {
             val page = mailApi.getMailPage(folderId = folderId, nextLink = nextLink)
             val messages = page.messages.map { it.toEntity() }
-            if (folderId != null && nextLink == null) {
-                mailDao.refreshFirstPage(folderId, messages, hasMore = page.nextLink != null)
-            } else if (messages.isNotEmpty()) {
-                mailDao.insertMail(messages)
+            val hasMore = page.nextLink != null
+            when {
+                folderId == null -> mailDao.insertMail(messages)
+                nextLink == null -> mailDao.refreshFirstPage(folderId, messages, hasMore)
+                else -> mailDao.insertOlderPage(folderId, messages, hasMore)
             }
             return page.nextLink
         }

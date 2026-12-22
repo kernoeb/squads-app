@@ -307,6 +307,14 @@ class HtmlParserTest {
     }
 
     @Test
+    fun `parseContentBlocks keeps a list number on the line of its paragraph`() {
+        val html = "<ol><li>\n<p>One</p></li><li><div><p>Two</p></div></li></ol>"
+        val text = (HtmlParser.parseContentBlocks(html).single() as ContentBlock.Text).html
+        assertTrue("<p>1.${LIST_NUMBER_MARK}One" in text) { text }
+        assertTrue("<div><p>2.${LIST_NUMBER_MARK}Two" in text) { text }
+    }
+
+    @Test
     fun `parseMessage separates table cells and rows`() {
         val html = "<table><tr><td>Ann</td><td>30</td></tr><tr><td>Bob</td><td>25</td></tr></table>"
         assertEquals("Ann 30\nBob 25", HtmlParser.parseMessage(html).text)

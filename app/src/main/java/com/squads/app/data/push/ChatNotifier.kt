@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.squads.app.MainActivity
 import com.squads.app.R
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,11 +24,9 @@ class ChatNotifier
     constructor(
         @param:ApplicationContext private val context: Context,
     ) {
-        @Volatile
-        var activeChatId: String? = null
+        val activeChatId = MutableStateFlow<String?>(null)
 
-        @Volatile
-        var isAppInForeground: Boolean = false
+        val isAppInForeground = MutableStateFlow(false)
 
         private val seenIds = LinkedHashSet<String>()
 
@@ -52,7 +51,7 @@ class ChatNotifier
             previewText: String,
         ) {
             if (chatId.isBlank()) return
-            if (isAppInForeground && chatId == activeChatId) return
+            if (isAppInForeground.value && chatId == activeChatId.value) return
             if (messageId.isNotBlank() && !markSeen(messageId)) return
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -105,7 +104,7 @@ class ChatNotifier
 
         fun cancelAll() {
             synchronized(seenIds) { seenIds.clear() }
-            activeChatId = null
+            activeChatId.value = null
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             manager.activeNotifications
                 .filter { it.notification.channelId == CHANNEL_ID }

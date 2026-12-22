@@ -13,6 +13,13 @@ class PushThreadTest {
     }
 
     @Test
+    fun `skip the Teams feeds that are not chats`() {
+        assertTrue(isSystemThread("48:notifications"))
+        assertTrue(isSystemThread("48:calllogs"))
+        assertFalse(isSystemThread("19:a_b@unq.gbl.spaces"))
+    }
+
+    @Test
     fun `keep direct group and meeting chats`() {
         assertFalse(isChannelThread("19:a_b@unq.gbl.spaces"))
         assertFalse(isChannelThread("19:group@thread.v2"))
