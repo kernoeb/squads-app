@@ -2,6 +2,8 @@ package com.squads.app.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.net.Uri
 import androidx.core.graphics.scale
 import coil3.ImageLoader
@@ -71,7 +73,17 @@ class ChatMediaApi
             val bytes =
                 withContext(Dispatchers.Default) {
                     val output = ByteArrayOutputStream()
-                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output))
+                    val opaque =
+                        if (bitmap.hasAlpha()) {
+                            Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also {
+                                val canvas = Canvas(it)
+                                canvas.drawColor(Color.WHITE)
+                                canvas.drawBitmap(bitmap, 0f, 0f, null)
+                            }
+                        } else {
+                            bitmap
+                        }
+                    check(opaque.compress(Bitmap.CompressFormat.JPEG, 85, output))
                     check(output.size() <= 5 * 1024 * 1024) { "Image too large" }
                     output.toByteArray()
                 }
@@ -83,59 +95,18 @@ class ChatMediaApi
                     .put("filename", safeName)
                     .toString()
 
-            val (amsBase, objectId) = createAmsObject(createBody)
-            val putUrl = "$amsBase/v1/objects/$objectId/content/imgpsh"
-            putAmsBytes(putUrl, bytes)
+            val (objectId, url) = api.uploadAmsImage(createBody, bytes)
 
             return AmsUploadedImage(
                 objectId = objectId,
-                url = "$amsBase/v1/objects/$objectId/views/imgpsh_fullsize",
+                url = url,
                 filename = safeName,
                 width = bitmap.width,
                 height = bitmap.height,
             )
         }
 
-        private suspend fun createAmsObject(createBody: String): Pair<String, String> {
-            repeat(2) { attempt ->
-                val skypeToken = api.getSkypeToken(forceRefresh = attempt > 0)
-                val amsBase = api.resolvedAmsBase()
-                val (code, raw) = api.amsPostJson("$amsBase/v1/objects/", createBody, skypeToken)
-                if (code == 401 && attempt == 0) {
-                    api.invalidateSkypeToken()
-                    return@repeat
-                }
-                if (code !in 200..299) {
-                    throw HttpException.fromResponse(code, raw)
-                }
-                val id =
-                    JSONObject(raw).optString("id", "").ifBlank { null }
-                        ?: throw IllegalStateException("AMS upload response missing object id")
-                return amsBase to id
-            }
-            throw IllegalStateException("AMS create object failed after token refresh")
-        }
-
         private companion object {
             const val MAX_EDGE = 1920
-        }
-
-        private suspend fun putAmsBytes(
-            putUrl: String,
-            bytes: ByteArray,
-        ) {
-            repeat(2) { attempt ->
-                val skypeToken = api.getSkypeToken(forceRefresh = attempt > 0)
-                val (code, raw) = api.amsPutBytes(putUrl, bytes, skypeToken)
-                if (code == 401 && attempt == 0) {
-                    api.invalidateSkypeToken()
-                    return@repeat
-                }
-                if (code !in 200..299) {
-                    throw HttpException.fromResponse(code, raw)
-                }
-                return
-            }
-            throw IllegalStateException("AMS upload bytes failed after token refresh")
         }
     }

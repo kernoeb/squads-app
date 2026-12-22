@@ -64,11 +64,6 @@ class TeamsApiClient
             get() = authManager.isDemoMode
         private val tokenCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
         private val tokenMutex = Mutex()
-        private val skypeTokenMutex = Mutex()
-
-        @Volatile private var cachedSkypeToken: Pair<String, Long>? = null
-
-        @Volatile private var cachedAmsBase: String? = null
         private val userNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
         private val _myUserId = MutableStateFlow<String?>(null)
@@ -277,90 +272,39 @@ class TeamsApiClient
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
 
-        internal suspend fun getSkypeToken(forceRefresh: Boolean = false): String =
-            skypeTokenMutex.withLock {
-                if (!active) throw SessionExpiredException()
-                val now = System.currentTimeMillis() / 1000L
-                val existing = cachedSkypeToken
-                if (!forceRefresh && existing != null && existing.second > now + 120L) {
-                    return@withLock existing.first
-                }
-                val spacesToken = getToken(SCOPE_SPACES)
-                val raw =
-                    httpPostRaw(
-                        url = "https://teams.cloud.microsoft/api/authsvc/v1.0/authz",
-                        body = "",
-                        contentType = "application/json",
-                        token = spacesToken,
-                    )
-                val root = JSONObject(raw)
-                val tokens = root.optJSONObject("tokens")
-                val skypeToken = tokens?.optString("skypeToken", "")?.ifBlank { null }
-                val expiresIn = tokens?.optLong("expiresIn", 3000L) ?: 3000L
-                if (skypeToken != null) {
-                    cachedSkypeToken = skypeToken to ((System.currentTimeMillis() / 1000L) + expiresIn)
-                }
-                val ams =
-                    root
-                        .optJSONObject("regionGtms")
-                        ?.optString("ams", "")
-                        ?.trimEnd('/')
-                        ?.ifBlank { null }
-                if (ams != null && ams.startsWith("https://")) {
-                    cachedAmsBase = ams
-                }
-                cachedSkypeToken?.first ?: throw IllegalStateException("authz response missing skypeToken")
-            }
-
-        internal fun invalidateSkypeToken() {
-            cachedSkypeToken = null
-        }
-
-        internal fun resolvedAmsBase(): String = cachedAmsBase ?: regionConfig.amsBase()
-
-        internal suspend fun amsPostJson(
-            url: String,
-            jsonBody: String,
-            skypeToken: String,
-        ): Pair<Int, String> =
+        internal suspend fun uploadAmsImage(
+            createBody: String,
+            bytes: ByteArray,
+        ): Pair<String, String> =
             withContext(Dispatchers.IO) {
-                val requestBody = jsonBody.toRequestBody("application/json".toMediaType())
+                discoverRegion()
+                val base = "${regionConfig.amsBase()}/v1/objects"
+                val token = getIc3Token()
+                val version = "1415/1.0.0.2018090100"
+                val created =
+                    httpPost(
+                        url = "$base/",
+                        body = createBody,
+                        contentType = "application/json",
+                        headers = mapOf("x-ms-client-version" to version, "Accept" to "application/json"),
+                        token = token,
+                    )
+                val id = created.getString("id").also { require(it.isNotBlank()) }
+                val objectUrl = "$base/${Uri.encode(id)}"
                 val request =
                     Request
                         .Builder()
-                        .url(url)
-                        .post(requestBody)
-                        .header("Authorization", "skype_token $skypeToken")
-                        .header("x-ms-client-version", "1415/1.0.0.2018090100")
-                        .header("Accept", "application/json")
+                        .url("$objectUrl/content/imgpsh")
+                        .put(bytes.toRequestBody("application/octet-stream".toMediaType()))
+                        .header("Authorization", "Bearer $token")
+                        .header("x-ms-client-version", version)
+                        .header("Content-Range", "bytes 0-${bytes.lastIndex}/${bytes.size}")
                         .header("User-Agent", USER_AGENT)
                         .build()
                 httpClient.newCall(request).execute().use { response ->
-                    response.code to response.body.string()
+                    if (!response.isSuccessful) throw HttpException.fromResponse(response.code, response.body.string())
                 }
-            }
-
-        internal suspend fun amsPutBytes(
-            url: String,
-            bytes: ByteArray,
-            skypeToken: String,
-        ): Pair<Int, String> =
-            withContext(Dispatchers.IO) {
-                val requestBody = bytes.toRequestBody("application/octet-stream".toMediaType())
-                val builder =
-                    Request
-                        .Builder()
-                        .url(url)
-                        .put(requestBody)
-                        .header("Authorization", "skype_token $skypeToken")
-                        .header("x-ms-client-version", "1415/1.0.0.2018090100")
-                        .header("User-Agent", USER_AGENT)
-                if (bytes.isNotEmpty()) {
-                    builder.header("Content-Range", "bytes 0-${bytes.size - 1}/${bytes.size}")
-                }
-                httpClient.newCall(builder.build()).execute().use { response ->
-                    response.code to response.body.string()
-                }
+                id to "$objectUrl/views/imgpsh_fullsize"
             }
 
         /**
@@ -710,8 +654,6 @@ class TeamsApiClient
         fun clearForTenantSwitch() {
             active = false
             tokenCache.clear()
-            cachedSkypeToken = null
-            cachedAmsBase = null
             userNameCache.clear()
             botIconCache.clear()
             resolvedBotGroups.clear()
@@ -725,8 +667,6 @@ class TeamsApiClient
         fun clearAll() {
             active = false
             tokenCache.clear()
-            cachedSkypeToken = null
-            cachedAmsBase = null
             userNameCache.clear()
             botIconCache.clear()
             resolvedBotGroups.clear()
@@ -965,27 +905,23 @@ class TeamsApiClient
                 .objects()
                 .filter { it.str("messagetype") in SHOWN_MESSAGE_TYPES }
                 .mapNotNull { m ->
+                    val props = m.optJSONObject("properties")
+                    if (ChatMessageComposer.isDeleted(props)) return@mapNotNull null
                     val rawHtml = m.contentHtml()
                     val parsed = HtmlParser.parseMessage(rawHtml)
-                    val props = m.optJSONObject("properties")
                     val fileImageUrls = parseFileAttachmentImages(props)
-                    val (filePlain, fileHtml) = ChatMessageComposer.parseNonImageFiles(props, rawHtml)
-                    val combinedText =
-                        listOf(parsed.text, filePlain)
-                            .filter { it.isNotBlank() }
-                            .joinToString("\n")
-                    val combinedHtml =
-                        if (fileHtml.isNotEmpty()) rawHtml + fileHtml else rawHtml
+                    val fileHtml = ChatMessageComposer.parseNonImageFiles(props, rawHtml)
                     val allImageUrls = parsed.imageUrls + fileImageUrls
-                    if (combinedText.isBlank() && allImageUrls.isEmpty()) return@mapNotNull null
+                    if (parsed.text.isBlank() && fileHtml.isEmpty() && allImageUrls.isEmpty()) return@mapNotNull null
 
                     val senderMri = stripSenderUrl(m.str("from"))
                     val senderObjId = senderMri.mriToObjectId()
 
                     ChatMessage(
                         id = m.optString("id", ""),
-                        content = combinedText,
-                        contentHtml = combinedHtml,
+                        content = parsed.text,
+                        contentHtml = rawHtml,
+                        fileNoticesHtml = fileHtml,
                         senderName = m.str("imdisplayname", "Unknown"),
                         senderId = senderMri,
                         senderObjectId = senderObjId,
@@ -1330,7 +1266,7 @@ class TeamsApiClient
                 files.objects().mapNotNull { file ->
                     val fileType = file.optString("fileType", "").lowercase()
                     if (fileType !in IMAGE_FILE_TYPES ||
-                        ChatMessageComposer.isBlockedFile(file, properties, files.length())
+                        ChatMessageComposer.isBlockedFile(file)
                     ) {
                         return@mapNotNull null
                     }

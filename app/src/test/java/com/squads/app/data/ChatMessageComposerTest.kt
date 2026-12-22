@@ -3,6 +3,7 @@ package com.squads.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -12,7 +13,7 @@ class ChatMessageComposerTest {
         val img =
             AmsUploadedImage(
                 objectId = "0-weu-d1-abc123",
-                url = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc123/views/imgpsh_fullsize",
+                url = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc123/views/imgpsh_fullsize",
                 filename = "photo.jpg",
                 width = 1920,
                 height = 1080,
@@ -51,14 +52,14 @@ class ChatMessageComposerTest {
                 )
         val props = JSONObject().put("files", files.toString()).put("policy_violation", "blocked")
 
-        val (plain, html) = ChatMessageComposer.parseNonImageFiles(props)
+        val html = ChatMessageComposer.parseNonImageFiles(props)
 
-        assertTrue(plain.contains("📎 report.pdf"))
+        assertTrue(html.contains("report.pdf</a>"))
         assertTrue(html.contains("href=\"https://contoso.sharepoint.com/report.pdf\""))
-        assertTrue(plain.contains("⚠ app-release.apk (blocked by security policy)"))
+        assertTrue(html.contains("blocked by security policy"))
         assertTrue(html.contains("⚠ app-release.apk"))
         // Unblocked images are handled by parseFileAttachmentImages, not duplicated here.
-        assertTrue(!plain.contains("photo.png"))
+        assertFalse(html.contains("photo.png"))
     }
 
     @Test
@@ -66,14 +67,31 @@ class ChatMessageComposerTest {
         val file = JSONObject().put("objectUrl", "https://example.org/file?a=1&b=2")
         val props = JSONObject().put("files", JSONArray().put(file))
         val html = """<a href="https://example.org/file?a=1&amp;b=2">Report</a>"""
-        assertEquals("" to "", ChatMessageComposer.parseNonImageFiles(props, html))
+        assertEquals("", ChatMessageComposer.parseNonImageFiles(props, html))
     }
 
     @Test
     fun `blocked image with a preview gets a warning`() {
         val file = JSONObject("""{"fileType":"png","state":"blocked","filePreview":{"previewUrl":"https://example.org/p"}}""")
         val props = JSONObject().put("files", JSONArray().put(file))
-        assertTrue(ChatMessageComposer.isBlockedFile(file, props, 1))
-        assertTrue(ChatMessageComposer.parseNonImageFiles(props).first.contains("blocked by security policy"))
+        assertTrue(ChatMessageComposer.isBlockedFile(file))
+        assertTrue(ChatMessageComposer.parseNonImageFiles(props).contains("blocked by security policy"))
+    }
+
+    @Test
+    fun `a false malware flag and a message policy do not block a clean file`() {
+        val file = JSONObject("""{"fileName":"ok.pdf","malware":false,"objectUrl":"https://example.org/ok.pdf"}""")
+        val props = JSONObject().put("files", JSONArray().put(file)).put("policy_violation", JSONObject("""{"overridden":true}"""))
+        assertTrue(ChatMessageComposer.parseNonImageFiles(props).contains("href="))
+        assertFalse(ChatMessageComposer.isBlockedFile(file.put("malware", JSONObject().put("verdict", "clean"))))
+        assertTrue(ChatMessageComposer.isBlockedFile(file.put("malware", JSONObject().put("verdict", "malicious"))))
+    }
+
+    @Test
+    fun `deleted messages with leftover file metadata are tombstones`() {
+        val props = JSONObject().put("files", JSONArray().put(JSONObject().put("fileName", "old.pdf")))
+        assertFalse(ChatMessageComposer.isDeleted(props))
+        assertFalse(ChatMessageComposer.isDeleted(props.put("deletetime", 0)))
+        assertTrue(ChatMessageComposer.isDeleted(props.put("deletetime", "1700000000000")))
     }
 }

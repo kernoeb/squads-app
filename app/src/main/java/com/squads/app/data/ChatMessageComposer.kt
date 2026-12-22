@@ -86,19 +86,18 @@ object ChatMessageComposer {
     fun parseNonImageFiles(
         properties: JSONObject?,
         existingHtml: String = "",
-    ): Pair<String, String> {
-        if (properties == null) return "" to ""
+    ): String {
+        if (properties == null) return ""
         val filesStr = properties.optString("files", "")
-        if (filesStr.isBlank() || filesStr == "[]") return "" to ""
+        if (filesStr.isBlank() || filesStr == "[]") return ""
 
         val files =
             try {
                 JSONArray(filesStr)
             } catch (_: Exception) {
-                return "" to ""
+                return ""
             }
 
-        val plainParts = mutableListOf<String>()
         val htmlParts = mutableListOf<String>()
         val links by lazy {
             Jsoup
@@ -117,7 +116,7 @@ object ChatMessageComposer {
                     .ifBlank { file.optString("title", "") }
                     .ifBlank { "Attachment" }
             val fileInfo = file.optJSONObject("fileInfo")
-            val isBlocked = isBlockedFile(file, properties, files.length())
+            val isBlocked = isBlockedFile(file)
 
             // Image attachments that are not blocked are already rendered by parseFileAttachmentImages.
             if (fileType in IMAGE_FILE_TYPES && !isBlocked) continue
@@ -133,30 +132,25 @@ object ChatMessageComposer {
 
             val safeName = fileName.escapeForTeamsHtml()
             if (isBlocked) {
-                plainParts += "⚠ $fileName (blocked by security policy)"
                 htmlParts += "<p><strong>⚠ $safeName</strong> <em>(blocked by security policy)</em></p>"
             } else if (objectUrl.isNotBlank()) {
                 val safeUrl = objectUrl.escapeForTeamsHtml()
-                plainParts += "📎 $fileName"
                 htmlParts += "<p>📎 <a href=\"$safeUrl\">$safeName</a></p>"
             } else {
-                plainParts += "📎 $fileName"
                 htmlParts += "<p>📎 $safeName</p>"
             }
         }
 
-        return plainParts.joinToString("\n") to htmlParts.joinToString("")
+        return htmlParts.joinToString("")
     }
 
-    // A message-wide policy flag only identifies a specific file when there is just one.
-    internal fun isBlockedFile(
-        file: JSONObject,
-        properties: JSONObject,
-        count: Int,
-    ): Boolean =
+    internal fun isDeleted(properties: JSONObject?): Boolean = properties?.str("deletetime").orEmpty().let { it.isNotBlank() && it != "0" }
+
+    // A message-level policy_violation can concern text or an overridden decision.
+    internal fun isBlockedFile(file: JSONObject): Boolean =
         file.optString("state").lowercase() in BLOCKED_FILE_STATES ||
             file.optBoolean("isMalware") ||
             file.optJSONObject("fileInfo")?.optBoolean("isMalware") == true ||
-            !file.isNull("malware") ||
-            (count == 1 && properties.optString("policy_violation").let { it.isNotBlank() && it != "null" && it != "false" })
+            file.optBoolean("malware") ||
+            file.optJSONObject("malware")?.optString("verdict")?.lowercase() in BLOCKED_FILE_STATES
 }

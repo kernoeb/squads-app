@@ -9,7 +9,7 @@ import androidx.room.RoomDatabase
         ChatMessageEntity::class,
         MailMessageEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class SquadsDatabase : RoomDatabase() {

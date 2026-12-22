@@ -843,7 +843,8 @@ class ChatsViewModel
                     _messages.value = _messages.value.filterNot { it.id == newMsg.id }
                     _failedUploads.value += chatId to ImageDraft(content, imageUris, replyTo)
                     _actionError.tryEmit("Could not send message.")
-                    chatRepository.deleteLocalMessage(chatId, newMsg.id)
+                    runCatching { chatRepository.deleteLocalMessage(chatId, newMsg.id) }
+                        .onFailure { Log.w(TAG, "Could not remove failed image message", it) }
                 }
             }
         }
