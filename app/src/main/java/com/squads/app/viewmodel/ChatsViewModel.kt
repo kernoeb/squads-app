@@ -254,13 +254,17 @@ class ChatsViewModel
         }
 
         private fun collectTrouterEvents() {
+            // The background service may connect before this screen exists, so follow the state, not the one-time event.
+            viewModelScope.launch {
+                trouterClient.isConnected.collect { connected -> if (connected) onTrouterConnected() }
+            }
             viewModelScope.launch {
                 trouterClient.events.collect { event ->
                     when (event) {
                         is TrouterClient.Event.NewMessage -> onTrouterMessage(event)
                         is TrouterClient.Event.PresenceChanged -> onPresenceChanged(event)
                         is TrouterClient.Event.ReadHorizonUpdate -> refreshChatsDebounced()
-                        is TrouterClient.Event.Connected -> onTrouterConnected()
+                        is TrouterClient.Event.Connected -> {}
                         is TrouterClient.Event.Typing -> onTyping(event)
                         is TrouterClient.Event.Disconnected -> {}
                     }
