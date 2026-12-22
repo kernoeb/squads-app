@@ -180,8 +180,8 @@ class MockRepository
                 MailFolder("junkemail", "Junk Email"),
             )
 
-        private val allMail: List<MailMessage> =
-            listOf(
+        private val allMail: MutableList<MailMessage> =
+            mutableListOf(
                 MailMessage(
                     "e1",
                     "Q1 Review — Action items",
@@ -194,6 +194,10 @@ class MockRepository
                     hasAttachments = true,
                     importance = MailImportance.HIGH,
                     folderId = "inbox",
+                    attachments =
+                        listOf(
+                            MailAttachment("att1", "Q1-Action-Items.pdf", "application/pdf", 245_760L),
+                        ),
                 ),
                 MailMessage(
                     "e2",
@@ -375,6 +379,26 @@ class MockRepository
             return mail.copy(body = body)
         }
 
+        fun setMailRead(
+            messageId: String,
+            isRead: Boolean,
+        ) {
+            val idx = allMail.indexOfFirst { it.id == messageId }
+            if (idx >= 0) allMail[idx] = allMail[idx].copy(isRead = isRead)
+        }
+
+        fun deleteMail(messageId: String) {
+            allMail.removeAll { it.id == messageId }
+        }
+
+        fun moveMail(
+            messageId: String,
+            destinationFolderId: String,
+        ) {
+            val idx = allMail.indexOfFirst { it.id == messageId }
+            if (idx >= 0) allMail[idx] = allMail[idx].copy(folderId = destinationFolderId)
+        }
+
         private fun defaultMailBody(mail: MailMessage): String =
             """
             <p>Hi team,</p>
@@ -500,7 +524,7 @@ class MockRepository
                         listOf(
                             EventAttendee("Alice", "alice@contoso.com", "accepted"),
                             EventAttendee("Bob", "bob@contoso.com", "accepted"),
-                            EventAttendee("Clara", "clara@contoso.com", "tentative"),
+                            EventAttendee("Clara", "clara@contoso.com", EventResponse.TENTATIVE.statusValue),
                         ),
                 ),
                 CalendarEvent(
@@ -530,11 +554,11 @@ class MockRepository
                     location = "Room 4B",
                     organizerName = "James Architect",
                     isOnlineMeeting = true,
-                    responseStatus = "tentative",
+                    responseStatus = EventResponse.TENTATIVE.statusValue,
                     attendees =
                         listOf(
                             EventAttendee("James", "james@contoso.com", "accepted"),
-                            EventAttendee("You", "you@contoso.com", "tentative"),
+                            EventAttendee("You", "you@contoso.com", EventResponse.TENTATIVE.statusValue),
                             EventAttendee("Dev", "dev@contoso.com", "none"),
                         ),
                 ),

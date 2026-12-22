@@ -23,16 +23,46 @@ class MailRepository
         fun observeMailByFolder(folderId: String): Flow<List<MailMessage>> =
             mailDao.observeMailByFolder(folderId).map { entities -> entities.map { it.toDomain() } }
 
-        suspend fun refreshMail(folderId: String? = null) {
-            val mail = mailApi.getMail(folderId = folderId)
-            if (folderId != null) {
-                mailDao.replaceMailInFolder(folderId, mail.map { it.toEntity() })
-            } else {
-                mailDao.insertMail(mail.map { it.toEntity() })
+        suspend fun loadPage(
+            folderId: String?,
+            nextLink: String? = null,
+        ): String? {
+            val page = mailApi.getMailPage(folderId = folderId, nextLink = nextLink)
+            val messages = page.messages.map { it.toEntity() }
+            if (folderId != null && nextLink == null) {
+                mailDao.refreshFirstPage(folderId, messages, hasMore = page.nextLink != null)
+            } else if (messages.isNotEmpty()) {
+                mailDao.insertMail(messages)
+            }
+            return page.nextLink
+        }
+
+        suspend fun setRead(
+            messageId: String,
+            isRead: Boolean,
+        ) {
+            mailDao.updateReadStatus(messageId, isRead)
+            try {
+                mailApi.setRead(messageId, isRead)
+            } catch (e: Exception) {
+                mailDao.updateReadStatus(messageId, !isRead)
+                throw e
             }
         }
 
-        suspend fun getMailFolders(): List<MailFolder> = mailApi.getMailFolders()
+        suspend fun deleteMail(messageId: String) {
+            mailApi.deleteMail(messageId)
+            mailDao.deleteById(messageId)
+        }
 
-        suspend fun getInboxFolderId(): String? = mailApi.getInboxFolderId()
+        suspend fun moveMail(
+            messageId: String,
+            destinationFolderId: String,
+        ) {
+            mailApi.moveMail(messageId, destinationFolderId)
+            // Graph assigns a new id in the destination. Its next refresh fetches the new row.
+            mailDao.deleteById(messageId)
+        }
+
+        suspend fun getMailFolders(): List<MailFolder> = mailApi.getMailFolders()
     }

@@ -269,6 +269,46 @@ class TeamsApiClient
             headers: Map<String, String> = emptyMap(),
         ) = authenticatedGet(path, SCOPE_GRAPH, headers, tenantOverride = null)
 
+        internal suspend fun getHomeGraphToken(): String? = if (isDemoMode) null else getToken(SCOPE_GRAPH, tenantOverride = null)
+
+        internal suspend fun graphPost(
+            url: String,
+            bodyJson: String = "",
+            headers: Map<String, String> = emptyMap(),
+        ): String {
+            val token = getToken(SCOPE_GRAPH, tenantOverride = null)
+            return httpPostRaw(
+                url = url,
+                body = bodyJson,
+                contentType = "application/json",
+                headers = headers,
+                token = token,
+            )
+        }
+
+        internal suspend fun graphRequest(
+            method: String,
+            url: String,
+            bodyJson: String? = null,
+            destination: java.io.OutputStream? = null,
+        ): Unit =
+            withContext(Dispatchers.IO) {
+                val token = getToken(SCOPE_GRAPH, tenantOverride = null)
+                val builder =
+                    Request
+                        .Builder()
+                        .url(url)
+                        .method(method, bodyJson?.toRequestBody("application/json".toMediaType()))
+                        .header("Authorization", "Bearer $token")
+                        .header("User-Agent", USER_AGENT)
+                httpClient.newCall(builder.build()).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw HttpException.fromResponse(response.code, response.peekBody(8192).string())
+                    }
+                    if (destination != null) response.body.byteStream().copyTo(destination)
+                }
+            }
+
         /** IC3 token for Trouter auth + registrar. */
         suspend fun getIc3Token(): String = getToken(SCOPE_IC3)
 

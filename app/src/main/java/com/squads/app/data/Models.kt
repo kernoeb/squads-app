@@ -69,6 +69,19 @@ data class MailFolder(
     val unreadItemCount: Int = 0,
 )
 
+data class MailAttachment(
+    val id: String,
+    val name: String,
+    val contentType: String = "application/octet-stream",
+    val size: Long = 0L,
+    val isInline: Boolean = false,
+)
+
+data class MailPage(
+    val messages: List<MailMessage>,
+    val nextLink: String? = null,
+)
+
 data class MailMessage(
     val id: String,
     val subject: String,
@@ -83,7 +96,17 @@ data class MailMessage(
     val hasAttachments: Boolean = false,
     val importance: MailImportance = MailImportance.NORMAL,
     val folderId: String = "",
+    val attachments: List<MailAttachment> = emptyList(),
 )
+
+enum class EventResponse(
+    val graphAction: String,
+    val statusValue: String,
+) {
+    ACCEPT("accept", "accepted"),
+    TENTATIVE("tentativelyAccept", "tentativelyAccepted"),
+    DECLINE("decline", "declined"),
+}
 
 enum class MailImportance {
     LOW,
@@ -109,7 +132,7 @@ data class CalendarEvent(
     val meetingUrl: String? = null,
     val isAllDay: Boolean = false,
     val isCancelled: Boolean = false,
-    val responseStatus: String = "none", // accepted, declined, tentative, none
+    val responseStatus: String = "none", // accepted, declined, tentativelyAccepted, none
     val attendees: List<EventAttendee> = emptyList(),
 )
 
