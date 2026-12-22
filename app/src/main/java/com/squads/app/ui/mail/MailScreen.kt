@@ -1,9 +1,11 @@
 package com.squads.app.ui.mail
 
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +76,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import com.squads.app.data.MailAttachment
 import com.squads.app.data.MailFolder
 import com.squads.app.data.MailImportance
@@ -559,6 +562,14 @@ private fun MailBodyWebView(
             """.trimIndent()
         }
 
+    // Android can crash when it draws a new WebView while the page slides, so it is built after the slide in
+    // and hidden as soon as the page leaves.
+    val navTransition = LocalNavAnimatedContentScope.current.transition
+    val settled = navTransition.currentState == EnterExitState.Visible && navTransition.targetState == EnterExitState.Visible
+    var built by remember { mutableStateOf(false) }
+    if (settled) built = true
+    if (!built) return
+
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
@@ -626,6 +637,7 @@ private fun MailBodyWebView(
             }
         },
         update = { webView ->
+            webView.visibility = if (settled) View.VISIBLE else View.INVISIBLE
             webView.setBackgroundColor(bgArgb)
             val loadKey = styledHtml to allowRemote
             if (webView.tag != loadKey) {

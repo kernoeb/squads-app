@@ -132,16 +132,19 @@ fun SquadsApp(
         authViewModel.clearTenantError()
     }
 
+    // The window behind is always light, so these pages need their own background in dark mode.
     if (isLoggingOut || isSwitchingTenant) {
-        LoadingScreen()
+        Surface(modifier = Modifier.fillMaxSize()) { LoadingScreen() }
     } else if (!isAuthenticated) {
-        LoginScreen(
-            deviceCodeState = deviceCodeState,
-            onRequestCode = { authViewModel.requestCode() },
-            onOpenBrowser = { activity -> authViewModel.openBrowserAndPoll(activity) },
-            onMockLogin = { authViewModel.mockLogin() },
-            onReset = { authViewModel.resetState() },
-        )
+        Surface(modifier = Modifier.fillMaxSize()) {
+            LoginScreen(
+                deviceCodeState = deviceCodeState,
+                onRequestCode = { authViewModel.requestCode() },
+                onOpenBrowser = { activity -> authViewModel.openBrowserAndPoll(activity) },
+                onMockLogin = { authViewModel.mockLogin() },
+                onReset = { authViewModel.resetState() },
+            )
+        }
     } else {
         key(tenantSwitchVersion) {
             MainApp(
