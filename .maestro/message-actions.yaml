@@ -22,6 +22,7 @@ name: "React to, edit and delete a message"
 - hideKeyboard
 - tapOn: "Save"
 - assertVisible: "Tests are done"
+- assertVisible: "Edited"
 
 # Someone else's message offers no edit or delete
 - longPressOn: "Hey, did you review the PR?"

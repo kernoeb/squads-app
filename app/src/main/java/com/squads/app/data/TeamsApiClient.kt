@@ -871,6 +871,12 @@ class TeamsApiClient
                         replyToName = parsed.replyToName,
                         replyToPreview = parsed.replyToPreview,
                         clientMessageId = m.str("clientmessageid"),
+                        isEdited =
+                            m
+                                .optJSONObject("properties")
+                                ?.str("edittime")
+                                .orEmpty()
+                                .let { it.isNotBlank() && it != "0" },
                     )
                 }.sortedBy { it.timestamp }
                 // Parse each bubble now, on this background thread, so opening the chat does not.

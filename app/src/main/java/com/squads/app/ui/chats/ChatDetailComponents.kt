@@ -400,6 +400,10 @@ fun MessageRow(
                 }
             }
 
+            if (msg.isEdited) {
+                Text("Edited", style = MaterialTheme.typography.labelSmall, color = subtitleColor)
+            }
+
             // Reactions
             if (msg.reactions.isNotEmpty()) {
                 FlowRow(

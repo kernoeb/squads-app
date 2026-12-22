@@ -752,7 +752,7 @@ class ChatsViewModel
             val current = _messages.value.firstOrNull { it.id == message.id } ?: return
             if (chatId.isBlank() || text.isBlank() || !current.canEdit() || text == current.content) return
             val html = editedHtml(current, text)
-            val updated = current.copy(content = text, contentHtml = html)
+            val updated = current.copy(content = text, contentHtml = html, isEdited = true)
             applyMessageAction(chatId, current, updated, "Could not edit the message.") {
                 api.editMessage(chatId, current.id, html)
             }

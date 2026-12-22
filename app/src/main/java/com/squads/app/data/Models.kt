@@ -34,6 +34,7 @@ data class ChatMessage(
     val imageUrls: List<String> = emptyList(),
     val replyToName: String? = null,
     val replyToPreview: String? = null,
+    val isEdited: Boolean = false,
     // The id this app sent with the message. Teams echoes it back, so a sent message
     // can be matched to its local copy. Not stored in Room.
     val clientMessageId: String = "",

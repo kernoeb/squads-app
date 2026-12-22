@@ -70,6 +70,7 @@ fun ChatMessage.toEntity(chatId: String): ChatMessageEntity =
         imageUrlsJson = JSONArray(imageUrls).toString(),
         replyToName = replyToName,
         replyToPreview = replyToPreview,
+        isEdited = isEdited,
     )
 
 fun ChatMessageEntity.toDomain(): ChatMessage =
@@ -86,6 +87,7 @@ fun ChatMessageEntity.toDomain(): ChatMessage =
         imageUrls = jsonArrayToStringList(imageUrlsJson),
         replyToName = replyToName,
         replyToPreview = replyToPreview,
+        isEdited = isEdited,
     )
 
 // ─── MailMessage ────────────────────────────────────────────
