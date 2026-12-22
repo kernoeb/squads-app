@@ -173,6 +173,18 @@ fun ChatDetailScreen(
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     val context = LocalContext.current
 
+    // Restore only in the original chat, without replacing a newer draft or an edit.
+    val failedUploads by viewModel.failedUploads.collectAsState()
+    val chatId = chat?.id
+    val composerEmpty = editing == null && inputText.isEmpty() && pendingImages.isEmpty() && replyingTo == null
+    LaunchedEffect(chatId, failedUploads[chatId], composerEmpty) {
+        if (chatId == null || !composerEmpty) return@LaunchedEffect
+        val draft = viewModel.takeFailedUpload(chatId) ?: return@LaunchedEffect
+        inputText = draft.text
+        pendingImages = draft.images
+        replyingTo = draft.replyTo
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.actionError.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
@@ -511,6 +523,14 @@ fun ChatDetailScreen(
                 }
             }
 
+            if (!composerEmpty && failedUploads[chatId] != null) {
+                Text(
+                    "Your unsent photo message will return when the input is empty.",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
             if (pendingImages.isNotEmpty() && editing == null) {
                 PendingImageStrip(
                     uris = pendingImages,
@@ -523,7 +543,7 @@ fun ChatDetailScreen(
                 value = inputText,
                 onValueChange = { inputText = it },
                 onPickImage =
-                    if (editing == null && !isUploadingImage) {
+                    if (editing == null && !isUploadingImage && failedUploads[chatId] == null) {
                         {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),

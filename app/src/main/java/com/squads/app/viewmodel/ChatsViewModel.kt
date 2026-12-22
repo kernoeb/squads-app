@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -106,6 +107,21 @@ class ChatsViewModel
         val actionError: SharedFlow<String> = _actionError
 
         private val imageUploads = MutableStateFlow<Map<String, Job>>(emptyMap())
+        private val _failedUploads = MutableStateFlow<Map<String, ImageDraft>>(emptyMap())
+        val failedUploads = _failedUploads.asStateFlow()
+
+        data class ImageDraft(
+            val text: String,
+            val images: List<Uri>,
+            val replyTo: ChatMessage?,
+        )
+
+        internal fun takeFailedUpload(chatId: String): ImageDraft? {
+            val draft = _failedUploads.value[chatId] ?: return null
+            _failedUploads.value -= chatId
+            return draft
+        }
+
         val uploadingChatIds = imageUploads.map { it.keys }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
         // Message actions reach Teams in the order they were made: a quick add then take back must not arrive swapped.
@@ -228,6 +244,7 @@ class ChatsViewModel
         private fun cancelAllJobs() {
             imageUploads.value.values.forEach { it.cancel() }
             imageUploads.value = emptyMap()
+            _failedUploads.value = emptyMap()
             chatRefreshes.cancel()
             resetOlderMessages()
             openChatJob?.cancel()
@@ -780,7 +797,9 @@ class ChatsViewModel
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (!isActive) return@launch
                     Log.w(TAG, "Image upload failed: ${e.javaClass.simpleName}")
+                    _failedUploads.value += chatId to ImageDraft(content, imageUris, replyTo)
                     _actionError.tryEmit("Could not upload image.")
                     return@launch
                 }
@@ -819,9 +838,12 @@ class ChatsViewModel
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (!isActive) return@launch
                     Log.w(TAG, "Send image message failed, removing optimistic ${newMsg.id}", e)
                     _messages.value = _messages.value.filterNot { it.id == newMsg.id }
+                    _failedUploads.value += chatId to ImageDraft(content, imageUris, replyTo)
                     _actionError.tryEmit("Could not send message.")
+                    chatRepository.deleteLocalMessage(chatId, newMsg.id)
                 }
             }
         }
