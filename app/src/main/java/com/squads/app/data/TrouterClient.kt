@@ -34,6 +34,7 @@ import javax.inject.Singleton
 
 private const val TAG = "Trouter"
 private const val REGISTRAR_RENEW_INTERVAL_MS = 45 * 60 * 1000L
+private const val HANDSHAKE_TIMEOUT_MS = 30_000L
 
 @Singleton
 class TrouterClient
@@ -300,6 +301,12 @@ class TrouterClient
                         }
                     webSocket.send("5:::$auth")
                     Log.d(TAG, "Auth sent")
+                    // The socket has no read timeout, so a server that never answers would leave it waiting forever.
+                    delay(HANDSHAKE_TIMEOUT_MS)
+                    if (ws === webSocket && !_isConnected.value) {
+                        Log.w(TAG, "No answer to auth, reconnecting")
+                        webSocket.cancel()
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
