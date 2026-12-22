@@ -1223,8 +1223,12 @@ class TeamsApiClient
             conversationId: String,
             messageId: String,
             html: String,
+            hasImages: Boolean = false,
+            hasFiles: Boolean = false,
         ) {
             if (isDemoMode) return
+            val token = getToken(SCOPE_IC3)
+            val url = messageUrl(conversationId, messageId)
             val body =
                 JSONObject()
                     .put("id", messageId)
@@ -1232,8 +1236,10 @@ class TeamsApiClient
                     .put("messagetype", "RichText/Html")
                     .put("contenttype", "text")
                     .put("properties", JSONObject().put("edittime", System.currentTimeMillis().toString()))
-                    .toString()
-            httpSend("PUT", messageUrl(conversationId, messageId), body, getToken(SCOPE_IC3))
+            if (hasImages || hasFiles) {
+                ChatMessageComposer.keepAttachments(body, JSONObject(httpGet(url, token)), hasFiles)
+            }
+            httpSend("PUT", url, body.toString(), token)
         }
 
         suspend fun deleteMessage(

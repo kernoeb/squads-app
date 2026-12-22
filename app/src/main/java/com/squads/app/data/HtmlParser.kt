@@ -93,6 +93,24 @@ object HtmlParser {
         return doc.selectFirst(REPLY_SELECTOR)?.outerHtml()
     }
 
+    /** The images of a message, out of its reply quote, as HTML: those before its first text, then the others. */
+    fun imagesAroundText(html: String): Pair<String, String> {
+        val doc = Jsoup.parse(html)
+        doc.outputSettings().prettyPrint(false)
+        resolveEmojis(doc)
+        doc.select(REPLY_SELECTOR).remove()
+        val before = StringBuilder()
+        val after = StringBuilder()
+        var textSeen = false
+        doc.body().traverse { node, _ ->
+            if (node is TextNode && !node.isBlank) textSeen = true
+            if (node is Element && node.tagName() == "img") {
+                (if (textSeen) after else before).append("<p>").append(node.outerHtml()).append("</p>")
+            }
+        }
+        return before.toString() to after.toString()
+    }
+
     /** True when the message, out of its reply quote, has mentions, links or formatting that plain text would lose. */
     fun hasRichContent(html: String): Boolean {
         val doc = Jsoup.parse(html)

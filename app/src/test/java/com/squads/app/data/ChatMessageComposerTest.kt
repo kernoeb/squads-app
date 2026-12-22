@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -93,5 +94,18 @@ class ChatMessageComposerTest {
         assertFalse(ChatMessageComposer.isDeleted(props))
         assertFalse(ChatMessageComposer.isDeleted(props.put("deletetime", 0)))
         assertTrue(ChatMessageComposer.isDeleted(props.put("deletetime", "1700000000000")))
+    }
+
+    @Test
+    fun `an edit keeps the files, and is refused when a file is missing`() {
+        val files = "[{\"fileName\":\"report.pdf\"}]"
+        val original =
+            JSONObject().put("properties", JSONObject().put("files", files)).put("amsreferences", JSONArray().put("img-1"))
+        val edit = JSONObject().put("properties", JSONObject().put("edittime", "1"))
+        ChatMessageComposer.keepAttachments(edit, original, hasFiles = true)
+        assertEquals(files, edit.getJSONObject("properties").getString("files"))
+        assertEquals("1", edit.getJSONObject("properties").getString("edittime"))
+        assertEquals("img-1", edit.getJSONArray("amsreferences").getString(0))
+        assertThrows(IllegalStateException::class.java) { ChatMessageComposer.keepAttachments(edit, JSONObject(), hasFiles = true) }
     }
 }

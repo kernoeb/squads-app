@@ -933,7 +933,7 @@ class ChatsViewModel
             val html = editedHtml(current, text)
             val updated = current.copy(content = text, contentHtml = html, isEdited = true)
             applyMessageAction(chatId, current, updated, "Could not edit the message.") {
-                api.editMessage(chatId, current.id, html)
+                api.editMessage(chatId, current.id, html, hasImages = current.imageUrls.isNotEmpty(), hasFiles = current.hasAttachedFiles())
             }
         }
 

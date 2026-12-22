@@ -144,6 +144,20 @@ object ChatMessageComposer {
         return htmlParts.joinToString("")
     }
 
+    /** Copies the files and image references of [original] into an [edit], which would otherwise leave them out. */
+    internal fun keepAttachments(
+        edit: JSONObject,
+        original: JSONObject,
+        hasFiles: Boolean,
+    ) {
+        val files = original.optJSONObject("properties")?.str("files").orEmpty()
+        val found = files.isNotBlank() && files != "[]"
+        // Better no edit than an edit that removes the file for everyone.
+        check(found || !hasFiles) { "Attached files not found" }
+        if (found) edit.getJSONObject("properties").put("files", files)
+        original.optJSONArray("amsreferences")?.let { edit.put("amsreferences", it) }
+    }
+
     internal fun isDeleted(properties: JSONObject?): Boolean = properties?.str("deletetime").orEmpty().let { it.isNotBlank() && it != "0" }
 
     // A message-level policy_violation can concern text or an overridden decision.

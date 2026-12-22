@@ -34,6 +34,7 @@ class MessageActionsTest {
         val notice = """<p>📎 <a href="https://example.org/report">report.pdf</a></p>"""
         val cached = message().copy(fileNoticesHtml = notice).toEntity("chat").toDomain()
         assertTrue(cached.canEdit())
+        assertTrue(cached.hasAttachedFiles())
         assertEquals("hello", cached.content)
         assertEquals(notice, cached.fileNoticesHtml)
         assertEquals("updated", editedHtml(cached, "updated"))
@@ -78,11 +79,28 @@ class MessageActionsTest {
     }
 
     @Test
+    fun `an edit keeps the images on their side of the text, but not the emoji`() {
+        val first = "<img src=\"https://example.com/a.png\" itemid=\"a\" width=\"10\">"
+        val last = "<img src=\"https://example.com/b.png\" itemid=\"b\">"
+        val emoji = "<img src=\"https://example.com/smile.png\" itemtype=\"http://schema.skype.com/Emoji\" alt=\"x\">"
+        val html = "<p>$first</p><p>old $emoji</p><p>$last</p>"
+        val original = message(html = html, images = listOf("https://example.com/a.png", "https://example.com/b.png"))
+        assertEquals("<p>$first</p><p>new</p><p>$last</p>", editedHtml(original, "new"))
+        assertFalse(original.hasAttachedFiles())
+    }
+
+    @Test
+    fun `a picture sent as a file counts as an attached file`() {
+        assertTrue(message(images = listOf("https://example.com/a.png")).hasAttachedFiles())
+    }
+
+    @Test
     fun `only your own sent text can be edited`() {
         assertTrue(message().canEdit())
         assertFalse(message(fromMe = false).canEdit())
         assertFalse(message(id = "${LOCAL_ID_PREFIX}42").canEdit())
-        assertFalse(message(images = listOf("https://example.com/a.png")).canEdit())
+        assertTrue(message(images = listOf("https://example.com/a.png")).canEdit())
+        assertFalse(message(images = listOf("https://example.com/a.png")).copy(content = "").canEdit())
         assertTrue(message(images = listOf("https://example.com/a.png")).canDelete())
     }
 
