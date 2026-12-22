@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -25,8 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.squads.app.R
 
 @Composable
 fun ImageViewer(
@@ -92,7 +92,7 @@ fun ImageViewer(
                     .padding(8.dp),
         ) {
             Icon(
-                Icons.Default.Close,
+                painterResource(R.drawable.ic_x),
                 contentDescription = "Close",
                 tint = Color.White,
                 modifier = Modifier.size(28.dp),

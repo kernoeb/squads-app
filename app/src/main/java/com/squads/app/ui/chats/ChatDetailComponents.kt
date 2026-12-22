@@ -37,12 +37,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -75,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
+import com.squads.app.R
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.ContentBlock
 import com.squads.app.data.HtmlParser
@@ -130,7 +126,7 @@ fun SwipeToReply(
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Icon(
-            Icons.AutoMirrored.Filled.Reply,
+            painterResource(R.drawable.ic_corner_up_left),
             contentDescription = null,
             modifier =
                 Modifier
@@ -225,7 +221,7 @@ fun ReplyBanner(
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
             Icon(
-                Icons.Default.Close,
+                painterResource(R.drawable.ic_x),
                 contentDescription = dismissDescription,
                 modifier = Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -313,7 +309,7 @@ fun MessageRow(
                     modifier =
                         Modifier
                             .padding(bottom = 4.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -444,7 +440,6 @@ fun MessageRow(
 }
 
 private val IMAGE_MAX_WIDTH = 350.dp
-private val IMAGE_SHAPE = RoundedCornerShape(8.dp)
 
 @Composable
 private fun MessageImage(
@@ -464,7 +459,7 @@ private fun MessageImage(
                     .width(with(LocalDensity.current) { width.toDp() })
                     .padding(vertical = 4.dp)
                     .aspectRatio(width.toFloat() / height)
-                    .clip(IMAGE_SHAPE),
+                    .clip(MaterialTheme.shapes.small),
             )
         }
         AsyncImage(
@@ -474,7 +469,7 @@ private fun MessageImage(
                 Modifier
                     .widthIn(max = IMAGE_MAX_WIDTH)
                     .padding(vertical = 4.dp)
-                    .clip(IMAGE_SHAPE)
+                    .clip(MaterialTheme.shapes.small)
                     .clickable { onImageClick(block.url) },
             contentScale = ContentScale.FillWidth,
             onSuccess = { loading = false },
@@ -545,18 +540,18 @@ fun MessageActionsSheet(
             Spacer(Modifier.height(8.dp))
             ListItem(
                 headlineContent = { Text("Reply") },
-                leadingContent = { Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null) },
+                leadingContent = { Icon(painterResource(R.drawable.ic_corner_up_left), contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onReply),
             )
             ListItem(
                 headlineContent = { Text("Copy text") },
-                leadingContent = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                leadingContent = { Icon(painterResource(R.drawable.ic_copy), contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onCopy),
             )
             if (onEdit != null) {
                 ListItem(
                     headlineContent = { Text("Edit") },
-                    leadingContent = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    leadingContent = { Icon(painterResource(R.drawable.ic_pencil), contentDescription = null) },
                     modifier = Modifier.clickable(onClick = onEdit),
                 )
             }
@@ -564,7 +559,7 @@ fun MessageActionsSheet(
                 ListItem(
                     headlineContent = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                     leadingContent = {
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Icon(painterResource(R.drawable.ic_trash), contentDescription = null, tint = MaterialTheme.colorScheme.error)
                     },
                     modifier = Modifier.clickable(onClick = onDelete),
                 )

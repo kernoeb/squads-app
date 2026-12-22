@@ -120,6 +120,7 @@ just ship 0.9.0   # bump version, tag, and push
 | UI Testing | Maestro |
 | Unit Testing | JUnit 6 (Jupiter) |
 | Font | Inter via Google Fonts |
+| Icons | Tabler Icons |
 
 ## Project structure
 

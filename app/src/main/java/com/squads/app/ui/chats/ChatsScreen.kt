@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,12 +28,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.squads.app.R
 import com.squads.app.data.ChatConversation
 import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.PresenceAvailability
@@ -92,7 +92,7 @@ fun ChatsScreen(
                     // The 48dp touch area pads the icon by 12dp: shift it so the icon lines up with the title margin.
                     IconButton(onClick = onProfileClick, modifier = Modifier.offset(x = 12.dp)) {
                         Icon(
-                            Icons.Outlined.Settings,
+                            painterResource(R.drawable.ic_settings),
                             contentDescription = "Settings",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

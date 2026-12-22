@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -24,9 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.squads.app.R
 import com.squads.app.auth.DeviceCodeState
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -51,7 +51,7 @@ fun LoginScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Groups,
+            painter = painterResource(R.drawable.ic_users_group),
             contentDescription = null,
             modifier = Modifier.size(80.dp),
             tint = MaterialTheme.colorScheme.primary,
@@ -79,6 +79,7 @@ fun LoginScreen(
         when (deviceCodeState) {
             is DeviceCodeState.Idle -> {
                 Button(
+                    shape = MaterialTheme.shapes.medium,
                     onClick = onRequestCode,
                     modifier = Modifier.fillMaxWidth(),
                     colors =
@@ -92,6 +93,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(12.dp))
 
                 OutlinedButton(
+                    shape = MaterialTheme.shapes.medium,
                     onClick = onMockLogin,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -118,6 +120,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(16.dp))
 
                 OutlinedButton(
+                    shape = MaterialTheme.shapes.medium,
                     onClick = { clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("code", deviceCodeState.userCode)) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -127,6 +130,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(12.dp))
 
                 Button(
+                    shape = MaterialTheme.shapes.medium,
                     onClick = {
                         clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("code", deviceCodeState.userCode))
                         onOpenBrowser(activity)
@@ -138,7 +142,7 @@ fun LoginScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                OutlinedButton(onClick = onReset) {
+                OutlinedButton(onClick = onReset, shape = MaterialTheme.shapes.medium) {
                     Text("Cancel")
                 }
             }
@@ -172,7 +176,7 @@ fun LoginScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                OutlinedButton(onClick = onReset) {
+                OutlinedButton(onClick = onReset, shape = MaterialTheme.shapes.medium) {
                     Text("Cancel")
                 }
             }
@@ -198,6 +202,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(16.dp))
 
                 Button(
+                    shape = MaterialTheme.shapes.medium,
                     onClick = onRequestCode,
                     modifier = Modifier.fillMaxWidth(),
                 ) {

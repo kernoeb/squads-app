@@ -21,16 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -52,11 +42,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.squads.app.R
 import com.squads.app.data.CalendarEvent
 import com.squads.app.data.EventResponse
 import com.squads.app.data.toTimeString
@@ -130,7 +123,7 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = { viewModel.previousWeek() }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous week")
+                            Icon(painterResource(R.drawable.ic_chevron_left), contentDescription = "Previous week")
                         }
                         Text(
                             weekLabel,
@@ -138,7 +131,7 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                             fontWeight = FontWeight.Medium,
                         )
                         IconButton(onClick = { viewModel.nextWeek() }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next week")
+                            Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = "Next week")
                         }
                     }
                 }
@@ -153,7 +146,7 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                 EmptyScreen(
                     title = if (showWeek) "No events this week" else "No events today",
                     subtitle = "Your schedule is clear!",
-                    icon = Icons.Default.CalendarMonth,
+                    icon = painterResource(R.drawable.ic_calendar),
                     modifier = Modifier.padding(top = topPadding, bottom = bottomPadding),
                 )
             } else {
@@ -278,7 +271,7 @@ private fun EventCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (event.isOnlineMeeting) {
                     Icon(
-                        Icons.Default.Videocam,
+                        painterResource(R.drawable.ic_video),
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -295,7 +288,7 @@ private fun EventCard(
                         Text(" · ", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                     Icon(
-                        Icons.Default.LocationOn,
+                        painterResource(R.drawable.ic_map_pin),
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -327,9 +320,9 @@ private fun EventDetailSheet(
 
         Spacer(Modifier.height(16.dp))
 
-        DetailRow(Icons.Default.Schedule, "${event.startTime.toTimeString()} - ${event.endTime.toTimeString()}")
-        if (event.location != null) DetailRow(Icons.Default.LocationOn, event.location)
-        if (event.isOnlineMeeting) DetailRow(Icons.Default.Videocam, "Join online meeting")
+        DetailRow(painterResource(R.drawable.ic_clock), "${event.startTime.toTimeString()} - ${event.endTime.toTimeString()}")
+        if (event.location != null) DetailRow(painterResource(R.drawable.ic_map_pin), event.location)
+        if (event.isOnlineMeeting) DetailRow(painterResource(R.drawable.ic_video), "Join online meeting")
 
         if (event.responseStatus != "organizer") {
             Spacer(Modifier.height(16.dp))
@@ -340,7 +333,13 @@ private fun EventDetailSheet(
                     selected = event.responseStatus == "accepted",
                     enabled = !isResponding,
                     onClick = { onRespond(EventResponse.ACCEPT) },
-                    leadingIcon = { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    leadingIcon = {
+                        Icon(
+                            painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
                     label = { Text("Accept") },
                 )
                 FilterChip(
@@ -349,7 +348,7 @@ private fun EventDetailSheet(
                     onClick = { onRespond(EventResponse.TENTATIVE) },
                     leadingIcon = {
                         Icon(
-                            Icons.AutoMirrored.Filled.HelpOutline,
+                            painterResource(R.drawable.ic_help_circle),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -360,7 +359,7 @@ private fun EventDetailSheet(
                     selected = event.responseStatus == "declined",
                     enabled = !isResponding,
                     onClick = { onRespond(EventResponse.DECLINE) },
-                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_x), contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Decline") },
                 )
             }
@@ -407,7 +406,7 @@ private fun EventDetailSheet(
 
 @Composable
 private fun DetailRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: Painter,
     text: String,
 ) {
     Row(

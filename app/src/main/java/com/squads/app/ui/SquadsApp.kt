@@ -2,6 +2,7 @@ package com.squads.app.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -10,12 +11,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -37,13 +32,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import com.squads.app.R
 import com.squads.app.ui.auth.LoginScreen
 import com.squads.app.ui.calendar.CalendarScreen
 import com.squads.app.ui.chats.ChatDetailScreen
@@ -93,16 +89,16 @@ private const val DETAIL_SLIDE_MS = 300
 private data class BottomNavItem(
     val route: NavKey,
     val label: String,
-    val icon: ImageVector,
+    @param:DrawableRes val icon: Int,
 )
 
 private val bottomNavItems =
     listOf(
-        BottomNavItem(ChatsList, "Chats", Icons.AutoMirrored.Filled.Chat),
-        BottomNavItem(MailList, "Mail", Icons.Default.Email),
-        BottomNavItem(CalendarRoute, "Calendar", Icons.Default.CalendarMonth),
-        BottomNavItem(TeamsRoute, "Teams", Icons.Default.Groups),
-        BottomNavItem(SearchRoute, "Search", Icons.Default.Search),
+        BottomNavItem(ChatsList, "Chats", R.drawable.ic_message),
+        BottomNavItem(MailList, "Mail", R.drawable.ic_mail),
+        BottomNavItem(CalendarRoute, "Calendar", R.drawable.ic_calendar),
+        BottomNavItem(TeamsRoute, "Teams", R.drawable.ic_users_group),
+        BottomNavItem(SearchRoute, "Search", R.drawable.ic_search),
     )
 
 private val topLevelRoutes: Set<NavKey> = setOf(ChatsList, MailList, CalendarRoute, TeamsRoute, SearchRoute)
@@ -209,7 +205,7 @@ private fun MainApp(
                     ) {
                         bottomNavItems.forEach { item ->
                             ShortNavigationBarItem(
-                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                icon = { Icon(painterResource(item.icon), contentDescription = item.label) },
                                 label = { Text(item.label) },
                                 selected = item.route == navigationState.topLevelRoute,
                                 onClick = {

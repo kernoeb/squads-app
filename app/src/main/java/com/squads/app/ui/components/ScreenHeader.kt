@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,8 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.squads.app.R
 
 val LocalIsOnline = compositionLocalOf { true }
 
@@ -48,7 +48,7 @@ fun ScreenHeader(
                 exit = fadeOut(),
             ) {
                 Icon(
-                    Icons.Default.WifiOff,
+                    painterResource(R.drawable.ic_wifi_off),
                     contentDescription = "Offline",
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(start = 10.dp).size(20.dp),

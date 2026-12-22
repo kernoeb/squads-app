@@ -94,6 +94,7 @@ fun PushSettingsSection(viewModel: PushSettingsViewModel = hiltViewModel()) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
+                    shape = MaterialTheme.shapes.medium,
                     onClick = {
                         runCatching { context.startActivity(TrouterPushService.getStatusChannelSettingsIntent(context)) }
                     },
@@ -102,6 +103,7 @@ fun PushSettingsSection(viewModel: PushSettingsViewModel = hiltViewModel()) {
                 }
                 if (!viewModel.isIgnoringBatteryOptimizations()) {
                     OutlinedButton(
+                        shape = MaterialTheme.shapes.medium,
                         onClick = {
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))

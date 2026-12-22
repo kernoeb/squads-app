@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -26,8 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.squads.app.R
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.components.Avatar
 import com.squads.app.ui.components.TenantRow
@@ -54,7 +53,7 @@ fun ProfileScreen(
             title = { Text("Settings") },
             navigationIcon = {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(painterResource(R.drawable.ic_arrow_left), contentDescription = "Back")
                 }
             },
         )
@@ -135,10 +134,11 @@ fun ProfileScreen(
         }
 
         OutlinedButton(
+            shape = MaterialTheme.shapes.medium,
             onClick = { authViewModel.logout() },
             modifier = Modifier.fillMaxWidth().padding(24.dp),
         ) {
-            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+            Icon(painterResource(R.drawable.ic_logout), contentDescription = null)
             Spacer(Modifier.padding(horizontal = 4.dp))
             Text("Sign out", modifier = Modifier.padding(vertical = 8.dp))
         }

@@ -27,14 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MarkEmailRead
-import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +60,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +70,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import com.squads.app.R
 import com.squads.app.data.MailAttachment
 import com.squads.app.data.MailFolder
 import com.squads.app.data.MailImportance
@@ -292,7 +286,7 @@ private fun MailRow(
                     if (mail.hasAttachments) {
                         Spacer(Modifier.width(6.dp))
                         Icon(
-                            Icons.Default.AttachFile,
+                            painterResource(R.drawable.ic_paperclip),
                             contentDescription = null,
                             modifier = Modifier.height(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -380,18 +374,18 @@ fun MailDetailScreen(
                 title = { Text(mail.subject, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(painterResource(R.drawable.ic_arrow_left), contentDescription = "Back")
                     }
                 },
                 actions = {
                     IconButton(onClick = onToggleRead, enabled = !isBodyLoading && !updatingRead) {
                         Icon(
-                            if (mail.isRead) Icons.Default.MarkEmailUnread else Icons.Default.MarkEmailRead,
+                            if (mail.isRead) painterResource(R.drawable.ic_mail) else painterResource(R.drawable.ic_mail_opened),
                             contentDescription = if (mail.isRead) "Mark as unread" else "Mark as read",
                         )
                     }
                     IconButton(onClick = onArchive) {
-                        Icon(Icons.Default.Archive, contentDescription = "Archive")
+                        Icon(painterResource(R.drawable.ic_archive), contentDescription = "Archive")
                     }
                     IconButton(
                         enabled = !checkingDelete,
@@ -409,7 +403,7 @@ fun MailDetailScreen(
                             }
                         },
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete")
+                        Icon(painterResource(R.drawable.ic_trash), contentDescription = "Delete")
                     }
                 },
             )
@@ -455,7 +449,11 @@ fun MailDetailScreen(
                                     if (isDownloading) {
                                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                     } else {
-                                        Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            painterResource(R.drawable.ic_paperclip),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
                                 },
                                 label = {
@@ -695,7 +693,7 @@ private fun FolderChipsSkeleton(modifier: Modifier = Modifier) {
                 Modifier
                     .width(width)
                     .height(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .background(color),
             )
             Spacer(Modifier.width(8.dp))

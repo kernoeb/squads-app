@@ -38,20 +38,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -98,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import coil3.compose.AsyncImage
+import com.squads.app.R
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.PresenceAvailability
@@ -336,7 +330,7 @@ fun ChatDetailScreen(
                     navigationIcon = {
                         IconButton(onClick = if (search.isOpen) search::close else onBack) {
                             Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
+                                painterResource(R.drawable.ic_arrow_left),
                                 contentDescription = if (search.isOpen) "Close search" else "Back",
                             )
                         }
@@ -346,7 +340,7 @@ fun ChatDetailScreen(
                             ChatSearchActions(search)
                         } else {
                             IconButton(onClick = search::open) {
-                                Icon(Icons.Default.Search, contentDescription = "Search in chat")
+                                Icon(painterResource(R.drawable.ic_search), contentDescription = "Search in chat")
                             }
                         }
                     },
@@ -475,7 +469,7 @@ fun ChatDetailScreen(
                                         ),
                                 ) {
                                     Icon(
-                                        Icons.Default.KeyboardArrowDown,
+                                        painterResource(R.drawable.ic_chevron_down),
                                         contentDescription = "Scroll to bottom",
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -678,7 +672,7 @@ private fun PendingImageStrip(
                     model = uri,
                     contentDescription = "Selected image",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.fillMaxSize().clip(MaterialTheme.shapes.small),
                 )
                 if (enabled) {
                     IconButton(
@@ -692,7 +686,7 @@ private fun PendingImageStrip(
                                 .background(Color.Black.copy(alpha = 0.65f)),
                     ) {
                         Icon(
-                            Icons.Default.Close,
+                            painterResource(R.drawable.ic_x),
                             contentDescription = "Remove image",
                             tint = Color.White,
                             modifier = Modifier.size(12.dp),
@@ -726,18 +720,12 @@ private fun MessageInput(
             Modifier
                 .fillMaxWidth()
                 .hazeBlur(input = HazeInput.Backdrop(hazeState), style = CupertinoMaterials.regular())
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+                .padding(8.dp)
+                .clip(MaterialTheme.shapes.large)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        // The buttons stay at the bottom while a long message grows.
+        verticalAlignment = Alignment.Bottom,
     ) {
-        if (onPickImage != null) {
-            IconButton(onClick = onPickImage) {
-                Icon(
-                    Icons.Default.Image,
-                    contentDescription = "Attach image",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
         TextField(
             value = field,
             onValueChange = {
@@ -751,11 +739,10 @@ private fun MessageInput(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                 )
             },
-            shape = RoundedCornerShape(24.dp),
             colors =
                 TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
@@ -763,8 +750,17 @@ private fun MessageInput(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
             keyboardActions = KeyboardActions.Default,
         )
-        Spacer(Modifier.width(6.dp))
-        SmallFloatingActionButton(
+        if (onPickImage != null) {
+            IconButton(onClick = onPickImage, modifier = Modifier.padding(vertical = 4.dp)) {
+                Icon(
+                    painterResource(R.drawable.ic_photo),
+                    contentDescription = "Attach image",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        FloatingActionButton(
+            modifier = Modifier.padding(6.dp).size(44.dp),
             onClick = { if (canSend) onSend() },
             containerColor =
                 if (canSend) {
@@ -778,7 +774,7 @@ private fun MessageInput(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                 },
-            shape = CircleShape,
+            shape = MaterialTheme.shapes.medium,
             elevation =
                 FloatingActionButtonDefaults.elevation(
                     defaultElevation = 0.dp,
@@ -787,15 +783,15 @@ private fun MessageInput(
         ) {
             if (isUploading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(24.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary,
                 )
             } else {
                 Icon(
-                    if (isEditing) Icons.Default.Check else Icons.AutoMirrored.Filled.Send,
+                    if (isEditing) painterResource(R.drawable.ic_check) else painterResource(R.drawable.ic_send),
                     contentDescription = if (isEditing) "Save" else "Send",
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }

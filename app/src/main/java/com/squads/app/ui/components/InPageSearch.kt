@@ -3,9 +3,6 @@ package com.squads.app.ui.components
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -19,8 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.squads.app.R
 
 /** A borderless search field for a top bar. It takes the focus when it appears. */
 @Composable
@@ -66,9 +65,9 @@ fun InPageSearchActions(
         modifier = Modifier.padding(horizontal = 4.dp),
     )
     IconButton(onClick = onOlder, enabled = olderEnabled) {
-        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Older match")
+        Icon(painterResource(R.drawable.ic_chevron_up), contentDescription = "Older match")
     }
     IconButton(onClick = onNewer, enabled = newerEnabled) {
-        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Newer match")
+        Icon(painterResource(R.drawable.ic_chevron_down), contentDescription = "Newer match")
     }
 }

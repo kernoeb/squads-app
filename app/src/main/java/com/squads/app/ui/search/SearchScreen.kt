@@ -17,12 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -42,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.squads.app.R
 import com.squads.app.data.SearchResult
 import com.squads.app.data.SearchResultType
 import com.squads.app.data.toRelativeTime
@@ -78,7 +74,7 @@ fun SearchScreen(
                 onValueChange = { viewModel.search(it) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 placeholder = { Text("Search chats, messages and mail") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
                 shape = MaterialTheme.shapes.large,
                 colors =
                     OutlinedTextFieldDefaults.colors(
@@ -99,7 +95,7 @@ fun SearchScreen(
             ) {
                 Spacer(Modifier.height(48.dp))
                 Icon(
-                    Icons.Default.Search,
+                    painterResource(R.drawable.ic_search),
                     contentDescription = null,
                     modifier = Modifier.size(64.dp),
                     tint = MaterialTheme.colorScheme.outlineVariant,
@@ -202,10 +198,10 @@ private fun SearchResultRow(
 ) {
     val icon =
         when (result.type) {
-            SearchResultType.CHAT -> Icons.AutoMirrored.Filled.Chat
-            SearchResultType.MESSAGE -> Icons.Default.ChatBubbleOutline
-            SearchResultType.MAIL -> Icons.Default.Email
-            SearchResultType.CALENDAR -> Icons.Default.CalendarMonth
+            SearchResultType.CHAT -> painterResource(R.drawable.ic_message)
+            SearchResultType.MESSAGE -> painterResource(R.drawable.ic_message_circle)
+            SearchResultType.MAIL -> painterResource(R.drawable.ic_mail)
+            SearchResultType.CALENDAR -> painterResource(R.drawable.ic_calendar)
         }
     val typeLabel =
         when (result.type) {
