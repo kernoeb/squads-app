@@ -311,8 +311,8 @@ private fun MainApp(authViewModel: AuthViewModel) {
                                         authToken = authToken,
                                         downloadingAttachmentId = downloadingAttachmentId,
                                         onToggleRead = { mailViewModel.toggleRead(mail) },
-                                        onArchive = { mailViewModel.archiveMail(mail, onDone = goBack) },
-                                        onDelete = { mailViewModel.deleteMail(mail, onDone = goBack) },
+                                        onArchive = { mailViewModel.moveMail(mail, archive = true, goBack = goBack) },
+                                        onDelete = { mailViewModel.moveMail(mail, archive = false, goBack = goBack) },
                                         onAttachmentClick = { att ->
                                             mailViewModel.downloadAndOpenAttachment(context, mail.id, att)
                                         },

@@ -23,19 +23,9 @@ class MailRepository
         fun observeMailByFolder(folderId: String): Flow<List<MailMessage>> =
             mailDao.observeMailByFolder(folderId).map { entities -> entities.map { it.toDomain() } }
 
-        suspend fun refreshMail(folderId: String? = null): String? {
-            val page = mailApi.getMailPage(folderId = folderId)
-            if (folderId != null) {
-                mailDao.replaceMailInFolder(folderId, page.messages.map { it.toEntity() })
-            } else {
-                mailDao.insertMail(page.messages.map { it.toEntity() })
-            }
-            return page.nextLink
-        }
-
-        suspend fun loadMoreMail(
+        suspend fun loadPage(
             folderId: String?,
-            nextLink: String,
+            nextLink: String? = null,
         ): String? {
             val page = mailApi.getMailPage(folderId = folderId, nextLink = nextLink)
             if (page.messages.isNotEmpty()) {
@@ -67,10 +57,9 @@ class MailRepository
             destinationFolderId: String,
         ) {
             mailApi.moveMail(messageId, destinationFolderId)
-            mailDao.moveToFolder(messageId, destinationFolderId)
+            // Graph assigns a new id in the destination. Its next refresh fetches the new row.
+            mailDao.deleteById(messageId)
         }
 
         suspend fun getMailFolders(): List<MailFolder> = mailApi.getMailFolders()
-
-        suspend fun getInboxFolderId(): String? = mailApi.getInboxFolderId()
     }

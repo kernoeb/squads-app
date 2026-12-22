@@ -1,6 +1,7 @@
 package com.squads.app.viewmodel
 
 import android.app.Activity
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,7 +13,9 @@ import com.squads.app.data.TeamsTenant
 import com.squads.app.data.TrouterClient
 import com.squads.app.data.calendar.CalendarSyncScheduler
 import com.squads.app.data.db.SquadsDatabase
+import com.squads.app.ui.mail.MailAttachmentHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +31,7 @@ import javax.inject.Inject
 class AuthViewModel
     @Inject
     constructor(
+        @ApplicationContext private val appContext: Context,
         private val authManager: AuthManager,
         private val apiClient: TeamsApiClient,
         private val imageLoader: ImageLoader,
@@ -185,6 +189,7 @@ class AuthViewModel
             trouterClient.stop()
             apiClient.clearForTenantSwitch()
             withContext(Dispatchers.IO) {
+                MailAttachmentHelper.clearCache(appContext.cacheDir)
                 database.clearAllTables()
             }
             imageLoader.memoryCache?.clear()
@@ -212,6 +217,7 @@ class AuthViewModel
 
         private suspend fun clearStoredData() {
             withContext(Dispatchers.IO) {
+                MailAttachmentHelper.clearCache(appContext.cacheDir)
                 coroutineScope {
                     val dbJob = async { database.clearAllTables() }
                     val cacheJob = async { imageLoader.diskCache?.clear() }

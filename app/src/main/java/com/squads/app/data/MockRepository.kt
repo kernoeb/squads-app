@@ -524,7 +524,7 @@ class MockRepository
                         listOf(
                             EventAttendee("Alice", "alice@contoso.com", "accepted"),
                             EventAttendee("Bob", "bob@contoso.com", "accepted"),
-                            EventAttendee("Clara", "clara@contoso.com", "tentative"),
+                            EventAttendee("Clara", "clara@contoso.com", EventResponse.TENTATIVE.statusValue),
                         ),
                 ),
                 CalendarEvent(
@@ -554,11 +554,11 @@ class MockRepository
                     location = "Room 4B",
                     organizerName = "James Architect",
                     isOnlineMeeting = true,
-                    responseStatus = "tentative",
+                    responseStatus = EventResponse.TENTATIVE.statusValue,
                     attendees =
                         listOf(
                             EventAttendee("James", "james@contoso.com", "accepted"),
-                            EventAttendee("You", "you@contoso.com", "tentative"),
+                            EventAttendee("You", "you@contoso.com", EventResponse.TENTATIVE.statusValue),
                             EventAttendee("Dev", "dev@contoso.com", "none"),
                         ),
                 ),

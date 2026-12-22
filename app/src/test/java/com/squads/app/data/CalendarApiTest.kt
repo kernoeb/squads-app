@@ -8,6 +8,12 @@ import org.junit.jupiter.api.Test
 
 class CalendarApiTest {
     @Test
+    fun `tentative action and refreshed response use different Graph values`() {
+        assertEquals("tentativelyAccept", EventResponse.TENTATIVE.graphAction)
+        assertEquals("tentativelyAccepted", EventResponse.TENTATIVE.statusValue)
+    }
+
+    @Test
     fun `buildRespondPayload omits empty comment and sets sendResponse`() {
         val json = JSONObject(CalendarApi.buildRespondPayload())
         assertTrue(json.getBoolean("sendResponse"))

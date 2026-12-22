@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -93,12 +94,18 @@ class MailViewModel
         private var lastLoadTime = 0L
         private var openingMailId: String? = null
         private val refreshes = LatestLoad(viewModelScope, _isLoading)
+        private val pages = LatestLoad(viewModelScope, _isLoadingMore)
+        private val movingIds = mutableSetOf<String>()
         private val folderLoads = LatestLoad(viewModelScope, _foldersLoading)
 
         init {
             loadFolders()
             viewModelScope.launch {
                 authManager.onSessionStart().collect {
+                    pages.cancel()
+                    refreshes.cancel()
+                    nextPageLink = null
+                    _hasMore.value = false
                     lastLoadTime = 0L
                     _selectedMail.value = null
                     _currentFolderId.value = null
@@ -113,7 +120,16 @@ class MailViewModel
                 try {
                     coroutineScope {
                         val foldersDeferred = async { mailRepository.getMailFolders() }
-                        val inboxIdDeferred = async { mailRepository.getInboxFolderId() }
+                        val inboxIdDeferred =
+                            async {
+                                try {
+                                    mailApi.wellKnownFolderId("inbox")
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
                         val folders = foldersDeferred.await()
                         val inboxId = inboxIdDeferred.await()
                         _folders.value = folders
@@ -154,10 +170,13 @@ class MailViewModel
             val now = System.currentTimeMillis()
             if (!forceRefresh && now - lastLoadTime < 60_000 && lastLoadTime > 0) return
 
+            pages.cancel()
             refreshes.launch {
                 _error.value = null
                 try {
-                    nextPageLink = mailRepository.refreshMail(folderId = _currentFolderId.value)
+                    val next = mailRepository.loadPage(folderId = _currentFolderId.value)
+                    ensureActive()
+                    nextPageLink = next
                     _hasMore.value = nextPageLink != null
                     lastLoadTime = System.currentTimeMillis()
                 } catch (e: CancellationException) {
@@ -170,12 +189,12 @@ class MailViewModel
 
         fun loadMoreMail() {
             val link = nextPageLink ?: return
-            if (_isLoadingMore.value) return
+            if (_isLoadingMore.value || _isLoading.value) return
             val folderId = _currentFolderId.value
-            viewModelScope.launch {
-                _isLoadingMore.value = true
+            pages.launch {
                 try {
-                    val next = mailRepository.loadMoreMail(folderId = folderId, nextLink = link)
+                    val next = mailRepository.loadPage(folderId = folderId, nextLink = link)
+                    ensureActive()
                     if (_currentFolderId.value == folderId) {
                         nextPageLink = next
                         _hasMore.value = next != null
@@ -184,8 +203,8 @@ class MailViewModel
                     throw e
                 } catch (e: Exception) {
                     Log.w("MailViewModel", "Failed to load more mail", e)
-                } finally {
-                    _isLoadingMore.value = false
+                    _hasMore.value = false
+                    _statusMessage.tryEmit("Could not load older mail. Refresh to retry.")
                 }
             }
         }
@@ -206,13 +225,16 @@ class MailViewModel
                                     null
                                 }
                             }
-                        _selectedMail.value = detailDeferred.await()
-                        _authToken.value = tokenDeferred.await()
+                        val detail = detailDeferred.await()
+                        val token = tokenDeferred.await()
+                        if (_selectedMail.value?.id != mail.id) return@coroutineScope
+                        _selectedMail.value = detail
+                        _authToken.value = token
                     }
                 } catch (e: Exception) {
                     Log.w("MailViewModel", "Failed to load mail detail", e)
                 } finally {
-                    _isDetailLoading.value = false
+                    if (_selectedMail.value?.id == mail.id) _isDetailLoading.value = false
                 }
             }
         }
@@ -258,6 +280,7 @@ class MailViewModel
 
         fun clearSelection() {
             openingMailId = null
+            _isDetailLoading.value = false
             _openMailFailed.value = false
             _selectedMail.value = null
             _authToken.value = null
@@ -282,47 +305,33 @@ class MailViewModel
             }
         }
 
-        fun archiveMail(
+        fun moveMail(
             mail: MailMessage,
-            onDone: () -> Unit = {},
+            archive: Boolean,
+            goBack: () -> Unit,
         ) {
+            if (_selectedMail.value?.id != mail.id || !movingIds.add(mail.id)) return
+            goBack()
             viewModelScope.launch {
                 try {
-                    mailRepository.moveMail(mail.id, "archive")
-                    if (_selectedMail.value?.id == mail.id) clearSelection()
-                    _statusMessage.tryEmit("Archived")
-                    onDone()
-                } catch (e: Exception) {
-                    Log.w("MailViewModel", "Archive failed: ${e.javaClass.simpleName}")
-                    refreshMail(forceRefresh = true)
-                    _statusMessage.tryEmit("Could not archive email.")
-                }
-            }
-        }
-
-        fun deleteMail(
-            mail: MailMessage,
-            onDone: () -> Unit = {},
-        ) {
-            viewModelScope.launch {
-                try {
-                    val isDeletedFolder =
-                        _folders.value
-                            .find { it.id == mail.folderId }
-                            ?.displayName
-                            ?.contains("Deleted", ignoreCase = true) == true
-                    if (isDeletedFolder) {
+                    if (archive) {
+                        mailRepository.moveMail(mail.id, "archive")
+                        _statusMessage.tryEmit("Archived")
+                    } else if (mail.folderId == mailApi.wellKnownFolderId("deleteditems")) {
                         mailRepository.deleteMail(mail.id)
+                        _statusMessage.tryEmit("Deleted permanently")
                     } else {
                         mailRepository.moveMail(mail.id, "deleteditems")
+                        _statusMessage.tryEmit("Moved to Deleted Items")
                     }
-                    if (_selectedMail.value?.id == mail.id) clearSelection()
-                    _statusMessage.tryEmit(if (isDeletedFolder) "Deleted permanently" else "Moved to Deleted Items")
-                    onDone()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.w("MailViewModel", "Delete failed: ${e.javaClass.simpleName}")
+                    Log.w("MailViewModel", "Mail action failed: ${e.javaClass.simpleName}")
                     refreshMail(forceRefresh = true)
-                    _statusMessage.tryEmit("Could not delete email.")
+                    _statusMessage.tryEmit(if (archive) "Could not archive email." else "Could not delete email.")
+                } finally {
+                    movingIds.remove(mail.id)
                 }
             }
         }
@@ -333,6 +342,8 @@ class MailViewModel
             attachment: MailAttachment,
         ) {
             if (_downloadingAttachmentId.value != null) return
+            val appContext = context.applicationContext
+            val generation = MailAttachmentHelper.generation
             viewModelScope.launch {
                 _downloadingAttachmentId.value = attachment.id
                 try {
@@ -340,15 +351,18 @@ class MailViewModel
                     val opened =
                         withContext(Dispatchers.IO) {
                             MailAttachmentHelper.saveToCacheAndOpen(
-                                context = context,
+                                context = appContext,
+                                downloadGeneration = generation,
                                 fileName = attachment.name,
                                 contentType = attachment.contentType,
                                 bytes = bytes,
                             )
                         }
-                    if (!opened) {
+                    if (!opened && generation == MailAttachmentHelper.generation) {
                         _statusMessage.tryEmit("No app found to open ${attachment.name}")
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w("MailViewModel", "Attachment download failed", e)
                     _statusMessage.tryEmit("Could not download attachment.")

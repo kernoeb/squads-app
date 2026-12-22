@@ -25,11 +25,6 @@ class MailApi
             }
         }
 
-        suspend fun getMail(
-            limit: Int = 25,
-            folderId: String? = null,
-        ): List<MailMessage> = getMailPage(limit = limit, folderId = folderId).messages
-
         suspend fun getMailPage(
             limit: Int = 25,
             folderId: String? = null,
@@ -82,6 +77,7 @@ class MailApi
             val cidMap = mutableMapOf<String, String>()
             val visibleAttachments = mutableListOf<MailAttachment>()
             for (att in attachmentsArr.objects()) {
+                if (!isFileAttachment(att)) continue
                 val isInline = att.optBoolean("isInline", false)
                 if (isInline) {
                     val contentId = att.optString("contentId", "").ifEmpty { continue }
@@ -117,7 +113,7 @@ class MailApi
         ): ByteArray {
             if (api.isDemoMode) return "Demo attachment content".toByteArray()
             val url = "$GRAPH_BASE/me/messages/$messageId/attachments/$attachmentId/\$value"
-            return api.graphGetBytes(url)
+            return api.graphRequest("GET", url)
         }
 
         suspend fun setRead(
@@ -129,7 +125,7 @@ class MailApi
                 return
             }
             val payload = JSONObject().put("isRead", isRead).toString()
-            api.graphPatch("$GRAPH_BASE/me/messages/$messageId", payload)
+            api.graphRequest("PATCH", "$GRAPH_BASE/me/messages/$messageId", payload)
         }
 
         suspend fun deleteMail(messageId: String) {
@@ -137,7 +133,7 @@ class MailApi
                 api.mockRepository.deleteMail(messageId)
                 return
             }
-            api.graphDelete("$GRAPH_BASE/me/messages/$messageId")
+            api.graphRequest("DELETE", "$GRAPH_BASE/me/messages/$messageId")
         }
 
         suspend fun moveMail(
@@ -152,14 +148,10 @@ class MailApi
             api.graphPost("$GRAPH_BASE/me/messages/$messageId/move", payload)
         }
 
-        suspend fun getInboxFolderId(): String? {
-            if (api.isDemoMode) return "inbox"
-            return try {
-                val json = JSONObject(api.graphGet("https://graph.microsoft.com/v1.0/me/mailFolders/inbox?\$select=id"))
-                json.optString("id").ifEmpty { null }
-            } catch (_: Exception) {
-                null
-            }
+        suspend fun wellKnownFolderId(name: String): String {
+            if (api.isDemoMode) return name
+            val json = JSONObject(api.graphGet("$GRAPH_BASE/me/mailFolders/$name?\$select=id"))
+            return json.getString("id").also { require(it.isNotBlank()) }
         }
 
         suspend fun getGraphToken(): String? = api.getHomeGraphToken()
@@ -200,6 +192,9 @@ class MailApi
                 "id,subject,bodyPreview,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,importance,parentFolderId"
 
             internal fun isAllowedGraphUrl(url: String): Boolean = url.startsWith(GRAPH_HOST_PREFIX)
+
+            internal fun isFileAttachment(attachment: JSONObject): Boolean =
+                attachment.optString("@odata.type") == "#microsoft.graph.fileAttachment"
 
             // Null when nothing is left to search. Quotes and backslashes are dropped:
             // the whole term sits inside one pair of quotes.

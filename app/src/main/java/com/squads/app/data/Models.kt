@@ -103,7 +103,7 @@ enum class EventResponse(
     val statusValue: String,
 ) {
     ACCEPT("accept", "accepted"),
-    TENTATIVE("tentativelyAccept", "tentative"),
+    TENTATIVE("tentativelyAccept", "tentativelyAccepted"),
     DECLINE("decline", "declined"),
 }
 
@@ -131,7 +131,7 @@ data class CalendarEvent(
     val meetingUrl: String? = null,
     val isAllDay: Boolean = false,
     val isCancelled: Boolean = false,
-    val responseStatus: String = "none", // accepted, declined, tentative, none
+    val responseStatus: String = "none", // accepted, declined, tentativelyAccepted, none
     val attendees: List<EventAttendee> = emptyList(),
 )
 

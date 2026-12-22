@@ -64,18 +64,6 @@ interface MailDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMail(messages: List<MailMessageEntity>)
 
-    @Query("DELETE FROM mail WHERE folderId = :folderId")
-    suspend fun deleteMailByFolder(folderId: String)
-
-    @Transaction
-    suspend fun replaceMailInFolder(
-        folderId: String,
-        messages: List<MailMessageEntity>,
-    ) {
-        deleteMailByFolder(folderId)
-        insertMail(messages)
-    }
-
     @Query("UPDATE mail SET isRead = :isRead WHERE id = :id")
     suspend fun updateReadStatus(
         id: String,
@@ -84,10 +72,4 @@ interface MailDao {
 
     @Query("DELETE FROM mail WHERE id = :id")
     suspend fun deleteById(id: String)
-
-    @Query("UPDATE mail SET folderId = :folderId WHERE id = :id")
-    suspend fun moveToFolder(
-        id: String,
-        folderId: String,
-    )
 }

@@ -167,8 +167,8 @@ private fun MailListScreen(
     val showSkeleton = rememberShowSkeleton(isEmpty = messages.isEmpty(), isLoading = isLoading)
     KeepAtTopOnPrepend(listState, messages.firstOrNull()?.id)
 
-    LaunchedEffect(listState, hasMore, isLoadingMore) {
-        if (!hasMore || isLoadingMore) return@LaunchedEffect
+    LaunchedEffect(listState, hasMore, isLoadingMore, isLoading) {
+        if (!hasMore || isLoadingMore || isLoading) return@LaunchedEffect
         snapshotFlow {
             val total = listState.layoutInfo.totalItemsCount
             val lastVisible =
