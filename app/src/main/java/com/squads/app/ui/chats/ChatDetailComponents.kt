@@ -249,6 +249,7 @@ fun MessageRow(
     val linkColor = MaterialTheme.colorScheme.primary
     val linkColorArgb = remember(linkColor) { linkColor.toArgb() }
     val quoteBarColorArgb = MaterialTheme.colorScheme.outlineVariant.toArgb()
+    val codeBackgroundArgb = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
     val density = LocalDensity.current
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
 
@@ -356,10 +357,13 @@ fun MessageRow(
                     is ContentBlock.Image -> MessageImage(block, onImageClick)
                     is ContentBlock.Text -> {
                         val linkedText =
-                            remember(block.html, quoteBarColorArgb) {
+                            remember(block.html, quoteBarColorArgb, codeBackgroundArgb) {
                                 Html
                                     .fromHtml(block.html, Html.FROM_HTML_MODE_COMPACT)
                                     .withSafeLinks()
+                                    .withListMarkers(markerWidthPx = with(density) { 22.dp.roundToPx() })
+                                    .withParagraphGaps(gapPx = with(density) { 6.dp.roundToPx() })
+                                    .withInlineCode(codeBackgroundArgb)
                                     .withQuoteBars(
                                         color = quoteBarColorArgb,
                                         barWidthPx = with(density) { 3.dp.toPx() },
@@ -372,6 +376,8 @@ fun MessageRow(
                                     setTextColor(textColorArgb)
                                     setLinkTextColor(linkColorArgb)
                                     textSize = 15f
+                                    // Close to the line height of Teams, which reads less cramped.
+                                    setLineSpacing(0f, 1.15f)
                                     movementMethod = LinkMovementMethod.getInstance()
                                     // The TextView takes the touches for its links, so the row never sees this press.
                                     var longPressed = false

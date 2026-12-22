@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.text.Layout
+import android.text.Spannable
 import android.text.Spanned
 import android.text.style.LeadingMarginSpan
 import android.text.style.QuoteSpan
@@ -14,7 +15,12 @@ internal fun Spanned.withQuoteBars(
     color: Int,
     barWidthPx: Float,
     gapPx: Int,
-): Spanned = replaceSpans(QuoteSpan::class.java) { QuoteBarSpan(color, barWidthPx, gapPx) }
+): Spanned {
+    val out = replaceSpans(QuoteSpan::class.java) { QuoteBarSpan(color, barWidthPx, gapPx) } as? Spannable ?: return this
+    // Above the list markers, so a list inside a quote does not push the bar to the right.
+    out.drawOuterFirst(out.getSpans(0, out.length, QuoteBarSpan::class.java).toList(), QUOTE_PRIORITY)
+    return out
+}
 
 private class QuoteBarSpan(
     private val color: Int,

@@ -243,7 +243,27 @@ class HtmlParserTest {
             """<blockquote itemtype="http://schema.skype.com/Reply"><strong>Bob</strong><p itemprop="preview">Hi</p></blockquote>""" +
                 """<blockquote><p>Quoted</p></blockquote><p>Answer</p>"""
         val blocks = HtmlParser.parseContentBlocks(html)
-        assertEquals(listOf(ContentBlock.Text("<blockquote><p>Quoted</p></blockquote><p>Answer</p>")), blocks)
+        val m = PARAGRAPH_END_MARK
+        assertEquals(listOf(ContentBlock.Text("<blockquote><p>Quoted$m</p></blockquote><p>Answer$m</p>")), blocks)
+    }
+
+    @Test
+    fun `parseContentBlocks marks inline code but not code blocks`() {
+        val text =
+            (
+                HtmlParser
+                    .parseContentBlocks(
+                        "<div>Run <code>gradle</code></div><pre><code>a</code></pre>",
+                    ).single() as ContentBlock.Text
+            ).html
+        assertTrue("<tt>${CODE_MARK}gradle$CODE_MARK</tt>" in text) { text }
+        assertEquals(2, text.count { it == CODE_MARK }) { text }
+    }
+
+    @Test
+    fun `parseContentBlocks marks the end of each paragraph with text`() {
+        val text = (HtmlParser.parseContentBlocks("<p>One</p><p>&nbsp;</p><p>Two</p>").single() as ContentBlock.Text).html
+        assertEquals("<p>One$PARAGRAPH_END_MARK</p><p>&nbsp;</p><p>Two$PARAGRAPH_END_MARK</p>", text)
     }
 
     @Test
@@ -277,6 +297,13 @@ class HtmlParserTest {
         val text = (HtmlParser.parseContentBlocks(html).single() as ContentBlock.Text).html
         assertTrue("<div>Name | Age</div><div>Ann | 30</div>" in text) { text }
         assertTrue("<table" !in text) { text }
+    }
+
+    @Test
+    fun `parseContentBlocks numbers ordered list items`() {
+        val html = "<ol start=\"3\"><li>One</li><li>Two</li></ol><ul><li>Dot</li></ul>"
+        val text = (HtmlParser.parseContentBlocks(html).single() as ContentBlock.Text).html
+        assertEquals("<ul><li>3.${LIST_NUMBER_MARK}One</li><li>4.${LIST_NUMBER_MARK}Two</li></ul><ul><li>Dot</li></ul>", text)
     }
 
     @Test

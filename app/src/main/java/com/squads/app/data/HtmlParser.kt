@@ -32,6 +32,15 @@ private val FONT_SIZE = Regex("font-size\\s*:\\s*([0-9.]+)\\s*(px|pt)", RegexOpt
 // Only entities closed by ';'. Without it, "?a=1&times=2" in a URL would become "?a=1×=2".
 private val CLOSED_ENTITY = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
 
+// Invisible separator after a list item's number, so the bubble can tell it from text the sender typed.
+const val LIST_NUMBER_MARK = '\u2063'
+
+// Invisible marks around inline code, where the bubble draws its background.
+const val CODE_MARK = '\u2062'
+
+// Invisible mark at the end of each paragraph, where the bubble adds the small gap Teams shows.
+const val PARAGRAPH_END_MARK = '\u2064'
+
 // Teams marks reply quotes with this itemtype. A plain <blockquote> is a quote the
 // sender typed, and is part of the message.
 private const val REPLY_SELECTOR = "blockquote[itemtype=http://schema.skype.com/Reply]"
@@ -187,12 +196,14 @@ object HtmlParser {
         keepCodeLayout(doc)
         flattenTables(doc)
         keepFontSizes(doc)
+        numberOrderedLists(doc)
+        markParagraphEnds(doc)
 
         val blocks = mutableListOf<ContentBlock>()
         val images = mutableListOf<String>()
 
         fun addText(body: Element) {
-            if (body.text().isNotBlank()) blocks.add(ContentBlock.Text(body.html().trim()))
+            if (body.text().replace(PARAGRAPH_END_MARK, ' ').isNotBlank()) blocks.add(ContentBlock.Text(body.html().trim()))
         }
 
         // Cut the tree at each image. Both sides keep the image's ancestors, so a link or
@@ -266,6 +277,11 @@ object HtmlParser {
     // Html.fromHtml does not know <pre>: it would join all lines of a code block and
     // drop the indentation.
     private fun keepCodeLayout(doc: Document) {
+        for (code in doc.select("code")) {
+            if (code.parents().any { it.tagName() == "pre" || it.tagName() == "codeblock" }) continue
+            code.prependChild(TextNode(CODE_MARK.toString()))
+            code.appendChild(TextNode(CODE_MARK.toString()))
+        }
         for (pre in doc.select("pre, codeblock")) {
             for (textNode in pre.codeTextNodes()) {
                 textNode.wholeText.split(LINE_END).forEachIndexed { i, line ->
@@ -300,6 +316,25 @@ object HtmlParser {
                 }
             table.after("<div>$rows</div>")
             table.remove()
+        }
+    }
+
+    // Html.fromHtml puts no space between paragraphs. An empty paragraph is already a blank line.
+    private fun markParagraphEnds(doc: Document) {
+        for (p in doc.select("p")) {
+            if (p.text().isNotBlank()) p.appendChild(TextNode(PARAGRAPH_END_MARK.toString()))
+        }
+    }
+
+    // Html.fromHtml shows every list item with a bullet. Each item of a numbered list gets its
+    // number and LIST_NUMBER_MARK in front, which the bubble turns back into a numbered margin.
+    private fun numberOrderedLists(doc: Document) {
+        for (ol in doc.select("ol").reversed()) {
+            val first = ol.attr("start").toIntOrNull() ?: 1
+            ol.children().filter { it.tagName() == "li" }.forEachIndexed { i, li ->
+                li.prependChild(TextNode("${first + i}.$LIST_NUMBER_MARK"))
+            }
+            ol.removeAttr("start").tagName("ul")
         }
     }
 
