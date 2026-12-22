@@ -7,6 +7,7 @@ import com.squads.app.auth.AuthManager
 import com.squads.app.data.ChatConversation
 import com.squads.app.data.ChatMessage
 import com.squads.app.data.EmojiManager
+import com.squads.app.data.HttpException
 import com.squads.app.data.NetworkMonitor
 import com.squads.app.data.PresenceAvailability
 import com.squads.app.data.QUICK_REACTIONS
@@ -792,7 +793,7 @@ class ChatsViewModel
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "Message action failed: ${e.javaClass.simpleName}")
+                    Log.w(TAG, "Message action failed: ${(e as? HttpException)?.summary ?: e.javaClass.simpleName}")
                     if (_selectedChat.value?.id == chatId) undoShown(before, updated)
                     runCatching { chatRepository.insertLocalMessage(chatId, before) }
                     _actionError.tryEmit(failure)

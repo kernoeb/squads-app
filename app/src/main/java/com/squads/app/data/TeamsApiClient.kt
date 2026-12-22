@@ -21,6 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -1099,15 +1100,21 @@ class TeamsApiClient
             remove: Boolean,
         ) {
             if (isDemoMode) return
-            val url =
-                "${regionConfig.chatsvcCloudBase()}/conversations/${Uri.encode(conversationId)}" +
-                    "/messages/${Uri.encode(messageId)}/properties?name=emotions"
+            val path = "/conversations/${Uri.encode(conversationId)}/messages/${Uri.encode(messageId)}/properties?name=emotions"
             val body =
                 JSONObject()
                     .put("emotions", JSONObject().put("key", key).put("value", System.currentTimeMillis()))
                     .toString()
             // Only DELETE takes a reaction back: a PUT with a zero time keeps it.
-            httpSend(if (remove) "DELETE" else "PUT", url, body, getToken(SCOPE_IC3))
+            val method = if (remove) "DELETE" else "PUT"
+            val token = getToken(SCOPE_IC3)
+            try {
+                httpSend(method, regionConfig.chatsvcCloudBase() + path, body, token)
+            } catch (e: UnknownHostException) {
+                // Some DNS servers and VPNs do not know the .microsoft domain yet.
+                Log.w(TAG, "Reaction host not found, trying teams.microsoft.com")
+                httpSend(method, regionConfig.chatsvcBase() + path, body, token)
+            }
         }
 
         suspend fun editMessage(
