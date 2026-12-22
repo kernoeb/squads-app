@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -50,6 +51,9 @@ class TrouterClient
                 val chatId: String,
                 val messageId: String,
                 val senderName: String,
+                val previewText: String = "",
+                val senderMri: String = "",
+                val isUpdate: Boolean = false,
             ) : Event()
 
             data class Typing(
@@ -92,8 +96,16 @@ class TrouterClient
 
         @Volatile
         private var backoffMs = 1000L
+
+        @Volatile
+        private var backgroundMode = false
+
         private var reconnectJob: Job? = null
         private var heartbeatJob: Job? = null
+
+        fun setBackgroundMode(inBackground: Boolean) {
+            backgroundMode = inBackground
+        }
 
         private val wsClient: OkHttpClient by lazy {
             OkHttpClient
@@ -134,7 +146,7 @@ class TrouterClient
             val params =
                 buildString {
                     append("tc=").append(URLEncoder.encode(tc.toString(), "UTF-8"))
-                    append("&timeout=40")
+                    append("&timeout=60")
                     append("&epid=").append(epid)
                     append("&ccid=")
                     append("&cor_id=").append(UUID.randomUUID())
@@ -158,8 +170,8 @@ class TrouterClient
             reconnectJob =
                 scope?.launch {
                     delay(backoffMs)
-                    // Wait for network to be available
-                    while (!networkMonitor.isOnline.value) delay(1000)
+                    // Suspend without polling until network is available
+                    networkMonitor.isOnline.first { it }
                     backoffMs = (backoffMs * 2).coerceAtMost(60_000)
                     connect()
                 }
@@ -344,7 +356,7 @@ class TrouterClient
             heartbeatJob =
                 scope?.launch {
                     while (true) {
-                        delay(15_000)
+                        delay(if (backgroundMode) 45_000L else 25_000L)
                         try {
                             webSocket.send("2::")
                         } catch (_: Exception) {
@@ -399,11 +411,17 @@ class TrouterClient
                         _events.tryEmit(Event.Typing(chatId, sender))
                     }
                     resourceType == "NewMessage" && messageType in SHOWN_MESSAGE_TYPES -> {
+                        val rawContent = resource.optString("content", "")
+                        val preview = HtmlParser.parseMessage(rawContent).text.take(200)
+                        val senderMri = resource.optString("from", "").substringAfterLast("/")
                         _events.tryEmit(
                             Event.NewMessage(
                                 chatId = chatId,
                                 messageId = resource.optString("id", ""),
                                 senderName = resource.optString("imdisplayname", ""),
+                                previewText = preview,
+                                senderMri = senderMri,
+                                isUpdate = false,
                             ),
                         )
                     }
@@ -413,6 +431,7 @@ class TrouterClient
                                 chatId = chatId,
                                 messageId = resource.optString("id", ""),
                                 senderName = "",
+                                isUpdate = true,
                             ),
                         )
                     }

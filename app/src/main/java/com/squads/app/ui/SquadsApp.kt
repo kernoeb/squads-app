@@ -111,7 +111,11 @@ private const val CHATS_CONTENT_KEY = "chats"
 private const val MAIL_CONTENT_KEY = "mail"
 
 @Composable
-fun SquadsApp(authViewModel: AuthViewModel = hiltViewModel()) {
+fun SquadsApp(
+    authViewModel: AuthViewModel = hiltViewModel(),
+    pendingChatId: String? = null,
+    onPendingChatConsumed: () -> Unit = {},
+) {
     val isAuthenticated by authViewModel.isAuthenticated.collectAsState()
     val deviceCodeState by authViewModel.deviceCodeState.collectAsState()
     val isLoggingOut by authViewModel.isLoggingOut.collectAsState()
@@ -140,13 +144,21 @@ fun SquadsApp(authViewModel: AuthViewModel = hiltViewModel()) {
         )
     } else {
         key(tenantSwitchVersion) {
-            MainApp(authViewModel = authViewModel)
+            MainApp(
+                authViewModel = authViewModel,
+                pendingChatId = pendingChatId,
+                onPendingChatConsumed = onPendingChatConsumed,
+            )
         }
     }
 }
 
 @Composable
-private fun MainApp(authViewModel: AuthViewModel) {
+private fun MainApp(
+    authViewModel: AuthViewModel,
+    pendingChatId: String? = null,
+    onPendingChatConsumed: () -> Unit = {},
+) {
     val navigationState =
         rememberNavigationState(
             startRoute = ChatsList,
@@ -158,6 +170,14 @@ private fun MainApp(authViewModel: AuthViewModel) {
     val homeTenantId by authViewModel.homeTenantId.collectAsState()
     val activeTenantName by authViewModel.activeTenantName.collectAsState()
     var showTenantSwitcher by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingChatId) {
+        if (!pendingChatId.isNullOrBlank()) {
+            navigator.navigate(ChatsList)
+            navigator.navigate(ChatDetail(chatId = pendingChatId))
+            onPendingChatConsumed()
+        }
+    }
     val view = LocalView.current
     val hazeState = remember { HazeState() }
     val isOnline by authViewModel.isOnline.collectAsState()
