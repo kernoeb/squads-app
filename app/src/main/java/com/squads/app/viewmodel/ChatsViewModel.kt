@@ -14,6 +14,7 @@ import com.squads.app.data.QUICK_REACTIONS
 import com.squads.app.data.TeamsApiClient
 import com.squads.app.data.TrouterClient
 import com.squads.app.data.escapeForTeamsHtml
+import com.squads.app.data.push.ChatNotifier
 import com.squads.app.data.repository.ChatRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,7 @@ class ChatsViewModel
         private val trouterClient: TrouterClient,
         private val authManager: AuthManager,
         private val emojiManager: EmojiManager,
+        private val chatNotifier: ChatNotifier,
     ) : ViewModel() {
         private val _chats = MutableStateFlow<List<ChatConversation>>(emptyList())
 
@@ -383,6 +385,8 @@ class ChatsViewModel
             openChatJob?.cancel()
             resetOlderMessages()
             _selectedChat.value = chat
+            chatNotifier.activeChatId = chat.id
+            chatNotifier.cancelForChat(chat.id)
             _messages.value = emptyList()
             _messagesLoading.value = true
             viewModelScope.launch {
@@ -648,16 +652,22 @@ class ChatsViewModel
         fun stopMessagePolling() {
             messagePollingJob?.cancel()
             messagePollingJob = null
+            chatNotifier.activeChatId = null
         }
 
         /** Stops polling only if [chatId] is still the open chat, so a page that closes late cannot stop the next one. */
         fun stopMessagePolling(chatId: String) {
+            if (chatNotifier.activeChatId == chatId) chatNotifier.activeChatId = null
             if (_selectedChat.value?.id == chatId) stopMessagePolling()
         }
 
         /** Restarts polling for the open chat when its page comes back, for example after a screen rotation. */
         fun resumeMessagePolling(chatId: String) {
-            if (_selectedChat.value?.id == chatId && messagePollingJob?.isActive != true) startMessagePolling(chatId)
+            if (_selectedChat.value?.id == chatId) {
+                chatNotifier.activeChatId = chatId
+                chatNotifier.cancelForChat(chatId)
+                if (messagePollingJob?.isActive != true) startMessagePolling(chatId)
+            }
         }
 
         fun sendMessage(
