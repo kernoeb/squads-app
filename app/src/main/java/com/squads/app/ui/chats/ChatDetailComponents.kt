@@ -348,8 +348,14 @@ fun MessageRow(
             }
 
             val contentBlocks =
-                remember(msg.contentHtml, msg.content, msg.imageUrls) {
-                    HtmlParser.messageBlocks(msg.contentHtml, msg.content, msg.imageUrls)
+                remember(msg.id, msg.contentHtml, msg.content, msg.imageUrls) {
+                    val parsed = HtmlParser.messageBlocks(msg.contentHtml, msg.content, msg.imageUrls)
+                    // Only the local demo picker can supply a content URI. Remote HTML stays HTTPS-only.
+                    if (msg.isFromMe && msg.id.startsWith("local-")) {
+                        parsed + msg.imageUrls.filter { it.startsWith("content://") }.map { ContentBlock.Image(it) }
+                    } else {
+                        parsed
+                    }
                 }
 
             contentBlocks.forEach { block ->

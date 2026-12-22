@@ -14,6 +14,8 @@ class ChatMessageComposerTest {
                 objectId = "0-weu-d1-abc123",
                 url = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc123/views/imgpsh_fullsize",
                 filename = "photo.jpg",
+                width = 1920,
+                height = 1080,
             )
         val composed = ChatMessageComposer.compose(text = "See attached", images = listOf(img))
 
@@ -21,6 +23,7 @@ class ChatMessageComposerTest {
         assertEquals(listOf(img.url), composed.imageUrls)
         assertTrue(composed.html.contains("itemtype=\"http://schema.skype.com/AMSImage\""))
         assertTrue(composed.html.contains("itemid=\"0-weu-d1-abc123\""))
+        assertTrue(composed.html.contains("width=\"1920\" height=\"1080\""))
         assertTrue(composed.html.contains("<p>See attached</p>"))
     }
 
@@ -46,7 +49,7 @@ class ChatMessageComposerTest {
                         .put("state", "active")
                         .put("objectUrl", "https://contoso.sharepoint.com/photo.png"),
                 )
-        val props = JSONObject().put("files", files.toString())
+        val props = JSONObject().put("files", files.toString()).put("policy_violation", "blocked")
 
         val (plain, html) = ChatMessageComposer.parseNonImageFiles(props)
 
@@ -56,5 +59,21 @@ class ChatMessageComposerTest {
         assertTrue(html.contains("⚠ app-release.apk"))
         // Unblocked images are handled by parseFileAttachmentImages, not duplicated here.
         assertTrue(!plain.contains("photo.png"))
+    }
+
+    @Test
+    fun `escaped SharePoint links are not repeated`() {
+        val file = JSONObject().put("objectUrl", "https://example.org/file?a=1&b=2")
+        val props = JSONObject().put("files", JSONArray().put(file))
+        val html = """<a href="https://example.org/file?a=1&amp;b=2">Report</a>"""
+        assertEquals("" to "", ChatMessageComposer.parseNonImageFiles(props, html))
+    }
+
+    @Test
+    fun `blocked image with a preview gets a warning`() {
+        val file = JSONObject("""{"fileType":"png","state":"blocked","filePreview":{"previewUrl":"https://example.org/p"}}""")
+        val props = JSONObject().put("files", JSONArray().put(file))
+        assertTrue(ChatMessageComposer.isBlockedFile(file, props, 1))
+        assertTrue(ChatMessageComposer.parseNonImageFiles(props).first.contains("blocked by security policy"))
     }
 }

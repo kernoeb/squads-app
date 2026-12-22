@@ -1308,7 +1308,11 @@ class TeamsApiClient
                 val files = JSONArray(filesStr)
                 files.objects().mapNotNull { file ->
                     val fileType = file.optString("fileType", "").lowercase()
-                    if (fileType !in IMAGE_FILE_TYPES) return@mapNotNull null
+                    if (fileType !in IMAGE_FILE_TYPES ||
+                        ChatMessageComposer.isBlockedFile(file, properties, files.length())
+                    ) {
+                        return@mapNotNull null
+                    }
                     val preview = file.optJSONObject("filePreview")
                     preview?.optString("previewUrl", "")?.ifEmpty { null }
                 }

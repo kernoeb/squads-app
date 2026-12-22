@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -102,8 +103,8 @@ class ChatsViewModel
         private val _actionError = MutableSharedFlow<String>(extraBufferCapacity = 1)
         val actionError: SharedFlow<String> = _actionError
 
-        private val _isUploadingImage = MutableStateFlow(false)
-        val isUploadingImage: StateFlow<Boolean> = _isUploadingImage
+        private val imageUploads = MutableStateFlow<Map<String, Job>>(emptyMap())
+        val uploadingChatIds = imageUploads.map { it.keys }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
         // Message actions reach Teams in the order they were made: a quick add then take back must not arrive swapped.
         private val messageActionLock = Mutex()
@@ -223,6 +224,8 @@ class ChatsViewModel
         }
 
         private fun cancelAllJobs() {
+            imageUploads.value.values.forEach { it.cancel() }
+            imageUploads.value = emptyMap()
             chatRefreshes.cancel()
             resetOlderMessages()
             openChatJob?.cancel()
@@ -743,39 +746,31 @@ class ChatsViewModel
             content: String,
             imageUris: List<Uri>,
             replyTo: ChatMessage? = null,
-            onSent: () -> Unit = {},
+            onQueued: () -> Unit,
         ) {
-            if (chatId.isBlank() || (content.isBlank() && imageUris.isEmpty()) || _isUploadingImage.value) return
-            if (imageUris.isEmpty()) {
-                sendMessage(chatId, content, replyTo)
-                onSent()
-                return
-            }
+            if (chatId != _selectedChat.value?.id || imageUris.isEmpty() || chatId in imageUploads.value) return
 
             val appContext = context.applicationContext
             val senderObjectId = api.myUserId.value ?: ""
             val senderDisplayName = myDisplayName ?: "You"
 
             viewModelScope.launch {
-                _isUploadingImage.value = true
+                val job = checkNotNull(coroutineContext[Job])
+                imageUploads.value += chatId to job
+                job.invokeOnCompletion {
+                    if (imageUploads.value[chatId] === job) imageUploads.value -= chatId
+                }
+                onQueued()
                 val uploaded = mutableListOf<AmsUploadedImage>()
                 try {
                     for (uri in imageUris) {
-                        val (name, bytes) =
-                            withContext(Dispatchers.IO) {
-                                val fileName = queryDisplayName(appContext, uri) ?: "image.jpg"
-                                val data =
-                                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                        ?: throw IllegalStateException("Could not read image")
-                                fileName to data
-                            }
-                        uploaded += chatMediaApi.uploadImage(chatId, name, bytes)
+                        val name = withContext(Dispatchers.IO) { queryDisplayName(appContext, uri) ?: "image.jpg" }
+                        uploaded += chatMediaApi.uploadImage(chatId, name, appContext, uri)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Image upload failed: ${e.javaClass.simpleName}")
-                    _isUploadingImage.value = false
                     _actionError.tryEmit("Could not upload image.")
                     return@launch
                 }
@@ -806,18 +801,17 @@ class ChatsViewModel
                             },
                         replyToPreview = replyTo?.content?.take(200),
                     )
-                _messages.value = _messages.value + newMsg
-                onSent()
+                if (_selectedChat.value?.id == chatId) _messages.value = _messages.value + newMsg
 
                 try {
                     chatRepository.insertLocalMessage(chatId, newMsg)
                     api.sendHtmlMessage(chatId, composed.html, clientMessageId, composed.amsReferences)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Send image message failed, removing optimistic ${newMsg.id}", e)
                     _messages.value = _messages.value.filterNot { it.id == newMsg.id }
                     _actionError.tryEmit("Could not send message.")
-                } finally {
-                    _isUploadingImage.value = false
                 }
             }
         }

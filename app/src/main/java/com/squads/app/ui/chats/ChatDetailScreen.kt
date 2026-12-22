@@ -140,7 +140,8 @@ fun ChatDetailScreen(
     val typingSenders by viewModel.typingSenders.collectAsState()
     val loadingOlder by viewModel.loadingOlder.collectAsState()
     val hasOlder by viewModel.hasOlder.collectAsState()
-    val isUploadingImage by viewModel.isUploadingImage.collectAsState()
+    val uploadingChatIds by viewModel.uploadingChatIds.collectAsState()
+    val isUploadingImage = chat?.id in uploadingChatIds
     var inputText by remember { mutableStateOf("") }
     var pendingImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val imagePicker =
@@ -546,7 +547,7 @@ fun ChatDetailScreen(
                             content = textToSend,
                             imageUris = imagesToSend,
                             replyTo = replyTarget,
-                            onSent = {
+                            onQueued = {
                                 inputText = ""
                                 pendingImages = emptyList()
                                 replyingTo = null
