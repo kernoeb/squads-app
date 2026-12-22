@@ -275,6 +275,14 @@ class TrouterClient
             if (shouldReconnect) scheduleReconnect()
         }
 
+        // Does not wait for onFailure: on a phone it once never came after cancel(), and the app stayed offline.
+        private fun dropAndReconnect(webSocket: WebSocket) {
+            webSocket.cancel()
+            synchronized(this) {
+                if (ws === webSocket) handleDisconnect(shouldReconnect = true)
+            }
+        }
+
         // ─── Auth ──────────────────────────────────────────────────
 
         private fun authenticate(webSocket: WebSocket) {
@@ -305,14 +313,13 @@ class TrouterClient
                     delay(HANDSHAKE_TIMEOUT_MS)
                     if (ws === webSocket && !_isConnected.value) {
                         Log.w(TAG, "No answer to auth, reconnecting")
-                        webSocket.cancel()
+                        dropAndReconnect(webSocket)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Auth failed", e)
-                    // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
-                    webSocket.cancel()
+                    dropAndReconnect(webSocket)
                 }
             }
         }
@@ -343,8 +350,7 @@ class TrouterClient
                 val host = TrouterUrlPolicy.hostForLog(surl)
                 Log.w(TAG, "Rejecting surl with disallowed host $host")
                 trouterSurl = null
-                // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
-                webSocket.cancel()
+                dropAndReconnect(webSocket)
                 return
             }
             trouterSurl = surl
@@ -365,8 +371,7 @@ class TrouterClient
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Register failed", e)
-                    // cancel() surfaces as onFailure, so the normal backoff reconnect kicks in.
-                    webSocket.cancel()
+                    dropAndReconnect(webSocket)
                 }
             }
         }
@@ -405,7 +410,7 @@ class TrouterClient
                             throw e
                         } catch (e: Exception) {
                             Log.w(TAG, "Registrar renewal failed: ${e.javaClass.simpleName}")
-                            webSocket.cancel()
+                            dropAndReconnect(webSocket)
                             break
                         }
                     }
