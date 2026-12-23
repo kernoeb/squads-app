@@ -44,6 +44,8 @@ private val FRACTIONAL_SECONDS_REGEX = Regex("(\\.\\d{3})\\d+")
 
 const val USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0"
 
+private const val MAX_MISSING_PREVIEWS = 20
+
 @Singleton
 class TeamsApiClient
     @Inject
@@ -65,6 +67,7 @@ class TeamsApiClient
         private val tokenCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
         private val tokenMutex = Mutex()
         private val userNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val missingPreviewCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
         private val _myUserId = MutableStateFlow<String?>(null)
         val myUserId: StateFlow<String?> = _myUserId
@@ -674,7 +677,7 @@ class TeamsApiClient
                         resolveViaMessages(rawChats, stillUnresolved)
                     }
 
-                    val parsed = parseChatList(rawChats, myUserId)
+                    val parsed = parseChatList(rawChats, myUserId).withMissingPreviews(rawChats)
                     // Prefer Notes as Teams lists it, if it ever does: that copy has the unread state.
                     val listedNotes = parsed.firstOrNull { it.id == NOTES_CHAT_ID }
                     listOf(listedNotes ?: notes.await()) + parsed.filter { it.id != NOTES_CHAT_ID }
@@ -701,6 +704,7 @@ class TeamsApiClient
             active = false
             tokenCache.clear()
             userNameCache.clear()
+            missingPreviewCache.clear()
             botIconCache.clear()
             resolvedBotGroups.clear()
             cachedTenantId = null
@@ -714,6 +718,7 @@ class TeamsApiClient
             active = false
             tokenCache.clear()
             userNameCache.clear()
+            missingPreviewCache.clear()
             botIconCache.clear()
             resolvedBotGroups.clear()
             cachedTenantId = null
@@ -758,7 +763,7 @@ class TeamsApiClient
         private suspend fun notesChat(myUserId: String): ChatConversation {
             val last =
                 try {
-                    getChatMessages(NOTES_CHAT_ID, pageSize = 5).lastOrNull()
+                    lastShownMessage(NOTES_CHAT_ID)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     Log.w(TAG, "Failed to load the latest note", e)
@@ -767,19 +772,53 @@ class TeamsApiClient
             return ChatConversation(
                 id = NOTES_CHAT_ID,
                 title = "Notes",
-                lastMessage =
-                    when {
-                        last == null -> ""
-                        last.content.isNotBlank() -> last.content
-                        last.imageUrls.isNotEmpty() -> "Sent a photo"
-                        else -> ""
-                    },
+                lastMessage = last?.listPreview().orEmpty(),
                 lastMessageTime = last?.timestamp ?: LocalDateTime.now(),
                 isOneOnOne = true,
                 memberCount = 1,
                 memberId = myUserId.ifEmpty { null },
             )
         }
+
+        // Deleted messages still count in a page, so a few deletions in a row can fill the first one.
+        private suspend fun lastShownMessage(chatId: String): ChatMessage? =
+            getChatMessages(chatId, pageSize = 5).lastOrNull()
+                ?: getChatMessages(chatId, pageSize = 50).lastOrNull()
+
+        // users/me gives an empty text for a deleted message and for a file sent alone, with nothing to
+        // tell them apart. Only the messages of the chat can, read once per version of its last message.
+        private suspend fun List<ChatConversation>.withMissingPreviews(rawChats: JSONArray): List<ChatConversation> {
+            val versions =
+                rawChats.objects().associate { c ->
+                    val last = c.optJSONObject("lastMessage")
+                    c.optString("id") to "${last?.str("id")}/${last?.str("version")}"
+                }
+            val previews =
+                coroutineScope {
+                    filter { it.lastMessage.isBlank() }
+                        .take(MAX_MISSING_PREVIEWS)
+                        .map { chat -> async { chat.id to missingPreview(chat.id, "${chat.id}/${versions[chat.id]}") } }
+                        .awaitAll()
+                        .toMap()
+                }
+            return map { chat -> previews[chat.id]?.let { chat.copy(lastMessage = it) } ?: chat }
+        }
+
+        private suspend fun missingPreview(
+            chatId: String,
+            cacheKey: String,
+        ): String =
+            missingPreviewCache[cacheKey]
+                ?: try {
+                    lastShownMessage(chatId)?.listPreview().orEmpty().also { missingPreviewCache[cacheKey] = it }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to load a chat preview: ${(e as? HttpException)?.summary ?: e.javaClass.simpleName}")
+                    // Teams refuses the messages of a chat you have left: asking again would not help.
+                    if ((e as? HttpException)?.code == 403) missingPreviewCache[cacheKey] = ""
+                    ""
+                }
 
         // ─── Chat parsing ────────────────────────────────────────────
 

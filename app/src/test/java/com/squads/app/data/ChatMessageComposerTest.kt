@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.LocalDateTime
 
 class ChatMessageComposerTest {
     @Test
@@ -115,5 +116,27 @@ class ChatMessageComposerTest {
         assertEquals("1", edit.getJSONObject("properties").getString("edittime"))
         assertEquals("img-1", edit.getJSONArray("amsreferences").getString(0))
         assertThrows(IllegalStateException::class.java) { ChatMessageComposer.keepAttachments(edit, JSONObject(), hasFiles = true) }
+    }
+
+    @Test
+    fun `the chat list names what a message without text holds`() {
+        fun preview(
+            text: String = "",
+            images: List<String> = emptyList(),
+            files: String = "",
+        ) = ChatMessage(
+            id = "1",
+            content = text,
+            senderName = "Ana",
+            senderId = "ana",
+            timestamp = LocalDateTime.of(2026, 12, 24, 10, 0),
+            imageUrls = images,
+            fileNoticesHtml = files,
+        ).listPreview()
+
+        assertEquals("hello", preview(text = "hello", files = "<p>📎 a.pdf</p>"))
+        assertEquals("Sent a photo", preview(images = listOf("https://x.com/a.png")))
+        assertEquals("Sent an attachment", preview(files = "<p>📎 a.pdf</p>"))
+        assertEquals("", preview())
     }
 }

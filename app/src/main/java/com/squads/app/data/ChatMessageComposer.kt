@@ -202,3 +202,12 @@ object ChatMessageComposer {
             file.optBoolean("malware") ||
             file.optJSONObject("malware")?.optString("verdict")?.lowercase() in BLOCKED_FILE_STATES
 }
+
+/** What the chat list shows for a chat whose last message is this one. */
+internal fun ChatMessage.listPreview(): String =
+    when {
+        content.isNotBlank() -> content
+        imageUrls.isNotEmpty() -> "Sent a photo"
+        fileNoticesHtml.isNotBlank() -> "Sent an attachment"
+        else -> ""
+    }
