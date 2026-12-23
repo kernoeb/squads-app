@@ -8,7 +8,6 @@ import android.text.Html
 import android.text.method.LinkMovementMethod
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -20,6 +19,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -383,24 +383,25 @@ fun MessageRow(
                         is ContentBlock.Image -> MessageImage(block, onImageClick)
                         is ContentBlock.Text -> {
                             val linkedText =
-                                remember(block.html, quoteBarColorArgb, codeBackgroundArgb) {
+                                remember(block.html, quoteBarColorArgb) {
                                     Html
                                         .fromHtml(block.html, Html.FROM_HTML_MODE_COMPACT)
                                         .withSafeLinks()
                                         .withListMarkers(markerWidthPx = with(density) { 22.dp.roundToPx() })
                                         .withParagraphGaps(gapPx = with(density) { 6.dp.roundToPx() })
-                                        .withInlineCode(codeBackgroundArgb)
                                         .withQuoteBars(
                                             color = quoteBarColorArgb,
                                             barWidthPx = with(density) { 3.dp.toPx() },
                                             gapPx = with(density) { 10.dp.roundToPx() },
                                         ).trimKeepingIndent()
+                                        // After the trim, which would remove the padding of code at either end.
+                                        .withInlineCode()
                                 }
                             var textCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                             AndroidView(
-                                modifier = Modifier.onPlaced { textCoordinates = it },
+                                modifier = Modifier.contentFrame(block.frame).onPlaced { textCoordinates = it },
                                 factory = { ctx ->
-                                    TextView(ctx).apply {
+                                    MessageTextView(ctx).apply {
                                         setTextColor(textColorArgb)
                                         setLinkTextColor(linkColorArgb)
                                         textSize = 15f
@@ -429,6 +430,7 @@ fun MessageRow(
                                     textView.text = linkedText
                                     textView.setTextColor(textColorArgb)
                                     textView.setLinkTextColor(linkColorArgb)
+                                    textView.setCodeColors(background = codeBackgroundArgb, outline = quoteBarColorArgb)
                                 },
                             )
                         }
@@ -525,6 +527,18 @@ private class TextPress(
         press?.let { interactions.tryEmit(interaction(it)) }
         press = null
     }
+}
+
+@Composable
+private fun Modifier.contentFrame(frame: ContentBlock.Frame): Modifier {
+    if (frame == ContentBlock.Frame.NONE) return this
+    val shape = MaterialTheme.shapes.extraSmall
+    val isCode = frame == ContentBlock.Frame.CODE
+    return padding(vertical = 4.dp)
+        .then(if (isCode) Modifier.fillMaxWidth() else Modifier)
+        .background(MaterialTheme.colorScheme.surfaceContainerLow, shape)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+        .padding(horizontal = if (isCode) 12.dp else 8.dp, vertical = 8.dp)
 }
 
 private val IMAGE_MAX_WIDTH = 350.dp

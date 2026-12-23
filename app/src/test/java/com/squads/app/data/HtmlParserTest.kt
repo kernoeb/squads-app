@@ -244,7 +244,13 @@ class HtmlParserTest {
                 """<blockquote><p>Quoted</p></blockquote><p>Answer</p>"""
         val blocks = HtmlParser.parseContentBlocks(html)
         val m = PARAGRAPH_END_MARK
-        assertEquals(listOf(ContentBlock.Text("<blockquote><p>Quoted$m</p></blockquote><p>Answer$m</p>")), blocks)
+        assertEquals(
+            listOf(
+                ContentBlock.Text("<blockquote><p>Quoted$m</p></blockquote>", ContentBlock.Frame.QUOTE),
+                ContentBlock.Text("<p>Answer$m</p>"),
+            ),
+            blocks,
+        )
     }
 
     @Test
@@ -254,10 +260,38 @@ class HtmlParserTest {
                 HtmlParser
                     .parseContentBlocks(
                         "<div>Run <code>gradle</code></div><pre><code>a</code></pre>",
-                    ).single() as ContentBlock.Text
+                    ).first() as ContentBlock.Text
             ).html
         assertTrue("<tt>${CODE_MARK}gradle$CODE_MARK</tt>" in text) { text }
         assertEquals(2, text.count { it == CODE_MARK }) { text }
+    }
+
+    @Test
+    fun `parseContentBlocks puts a code block in its own box`() {
+        val blocks = HtmlParser.parseContentBlocks("<div>before<pre><code>a</code></pre>after</div>")
+        assertEquals(
+            listOf(
+                ContentBlock.Text("<div>before</div>"),
+                ContentBlock.Text("<div><tt><tt>a</tt></tt></div>", ContentBlock.Frame.CODE),
+                ContentBlock.Text("<div>after</div>"),
+            ),
+            blocks,
+        )
+    }
+
+    @Test
+    fun `parseContentBlocks keeps nested code and quotes with images in the text`() {
+        val nested =
+            listOf(
+                "<ul><li>x<pre>a</pre></li></ul>",
+                "<blockquote>x<img src=\"https://x.com/a.png\"></blockquote>",
+            )
+        nested.forEach { html ->
+            val texts = HtmlParser.parseContentBlocks(html).filterIsInstance<ContentBlock.Text>()
+            assertTrue(texts.isNotEmpty() && texts.all { it.frame == ContentBlock.Frame.NONE }) { "$texts" }
+        }
+        val quoted = HtmlParser.parseContentBlocks("<blockquote>x<pre>a</pre></blockquote>").single() as ContentBlock.Text
+        assertEquals(ContentBlock.Frame.QUOTE, quoted.frame)
     }
 
     @Test

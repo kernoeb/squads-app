@@ -48,6 +48,10 @@ private const val RICH_CONTENT_SELECTOR =
     "a[href], [itemtype=http://schema.skype.com/Mention], b, strong, i, em, u, s, strike, del, code, pre, codeblock, " +
         "ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6, hr, sub, sup, mark, big, small, font, [style*=color]"
 
+// Marks the blocks shown in a box. One inside a list, a table or another quote stays in its text.
+private const val FRAME_ATTR = "data-squads-frame"
+private val FRAME_PARENTS = setOf("html", "body", "div", "p", "span")
+
 data class ParsedMessage(
     val text: String,
     val imageUrls: List<String>,
@@ -58,7 +62,11 @@ data class ParsedMessage(
 sealed interface ContentBlock {
     data class Text(
         val html: String,
+        val frame: Frame = Frame.NONE,
     ) : ContentBlock
+
+    /** The box Teams draws around a code block or a quote. */
+    enum class Frame { NONE, CODE, QUOTE }
 
     /** [width] and [height] are the size given in the message HTML, in CSS pixels, when known. */
     data class Image(
@@ -213,6 +221,7 @@ object HtmlParser {
         // Only https images may be rendered; drop data:, file:, content:, http:, etc.
         doc.select("img").filterNot { isSafeImageUrl(it.attr("src")) }.forEach { it.remove() }
         inlineCellBlocks(doc)
+        markFrames(doc)
         keepCodeLayout(doc)
         flattenTables(doc)
         keepFontSizes(doc)
@@ -222,24 +231,34 @@ object HtmlParser {
         val blocks = mutableListOf<ContentBlock>()
         val images = mutableListOf<String>()
 
-        fun addText(body: Element) {
-            if (body.text().replace(PARAGRAPH_END_MARK, ' ').isNotBlank()) blocks.add(ContentBlock.Text(body.html().trim()))
+        fun addText(
+            element: Element,
+            html: String,
+            frame: ContentBlock.Frame = ContentBlock.Frame.NONE,
+        ) {
+            if (element.text().replace(PARAGRAPH_END_MARK, ' ').isNotBlank()) blocks.add(ContentBlock.Text(html.trim(), frame))
         }
 
-        // Cut the tree at each image. Both sides keep the image's ancestors, so a link or
+        // Cut the tree at each image and box. Both sides keep its ancestors, so a link or
         // quote around an image still wraps the text before and after it.
         val rest = doc
         while (true) {
-            val img = rest.body().selectFirst("img[src]") ?: break
+            val cut = rest.body().selectFirst("img[src], [$FRAME_ATTR]") ?: break
             val before = rest.clone()
-            cutAround(before.body(), nodeAt(before, pathTo(img)), keepBefore = true)
-            addText(before.body())
-            images.add(img.attr("src"))
-            val size = imageSize(img)
-            blocks.add(ContentBlock.Image(img.attr("src"), size?.first, size?.second))
-            cutAround(rest.body(), img, keepBefore = false)
+            cutAround(before.body(), nodeAt(before, pathTo(cut)), keepBefore = true)
+            addText(before.body(), before.body().html())
+            if (cut.hasAttr(FRAME_ATTR)) {
+                val frame = if (cut.tagName() == "blockquote") ContentBlock.Frame.QUOTE else ContentBlock.Frame.CODE
+                cut.removeAttr(FRAME_ATTR)
+                addText(cut, cut.outerHtml(), frame)
+            } else {
+                images.add(cut.attr("src"))
+                val size = imageSize(cut)
+                blocks.add(ContentBlock.Image(cut.attr("src"), size?.first, size?.second))
+            }
+            cutAround(rest.body(), cut, keepBefore = false)
         }
-        addText(rest.body())
+        addText(rest.body(), rest.body().html())
 
         for (url in extraImageUrls) {
             if (url !in images && isSafeImageUrl(url)) {
@@ -290,6 +309,13 @@ object HtmlParser {
             current = parent
         }
         node.remove()
+    }
+
+    private fun markFrames(doc: Document) {
+        doc.select("[$FRAME_ATTR]").removeAttr(FRAME_ATTR)
+        for (el in doc.select("pre, codeblock, blockquote")) {
+            if (el.selectFirst("img") == null && el.parents().all { it.tagName() in FRAME_PARENTS }) el.attr(FRAME_ATTR, "")
+        }
     }
 
     private fun Element.codeTextNodes(): List<TextNode> = allElements.flatMap { it.textNodes() }
