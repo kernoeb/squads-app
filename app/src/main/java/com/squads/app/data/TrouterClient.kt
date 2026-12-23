@@ -71,6 +71,7 @@ class TrouterClient
 
             data class ReadHorizonUpdate(
                 val chatId: String,
+                val marker: ReadMarker?,
             ) : Event()
 
             data object Connected : Event()
@@ -454,7 +455,7 @@ class TrouterClient
 
                 when {
                     messageType == "ThreadActivity/MemberConsumptionHorizonUpdate" -> {
-                        _events.tryEmit(Event.ReadHorizonUpdate(chatId))
+                        _events.tryEmit(Event.ReadHorizonUpdate(chatId, parseReadEvent(resource.optString("content", ""))))
                     }
                     messageType == "Control/Typing" -> {
                         // Teams sends typing with an empty imdisplayname, so never gate on the name.

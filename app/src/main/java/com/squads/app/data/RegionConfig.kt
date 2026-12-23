@@ -49,6 +49,8 @@ class RegionConfig
 
         fun chatsvcBase(): String = "https://teams.microsoft.com/api/chatsvc/${region ?: DEFAULT}/v1/users/ME"
 
+        fun chatsvcThreadsBase(): String = "https://teams.microsoft.com/api/chatsvc/${region ?: DEFAULT}/v1/threads"
+
         // Reactions go through this host, as in the Teams web client.
         fun chatsvcCloudBase(): String = "https://teams.cloud.microsoft/api/chatsvc/${region ?: DEFAULT}/v1/users/ME"
 

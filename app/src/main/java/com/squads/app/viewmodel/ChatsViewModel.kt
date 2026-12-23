@@ -14,9 +14,11 @@ import com.squads.app.data.ChatMessage
 import com.squads.app.data.ChatMessageComposer
 import com.squads.app.data.EmojiManager
 import com.squads.app.data.HttpException
+import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.NetworkMonitor
 import com.squads.app.data.PresenceAvailability
 import com.squads.app.data.QUICK_REACTIONS
+import com.squads.app.data.ReadMarker
 import com.squads.app.data.TeamsApiClient
 import com.squads.app.data.TrouterClient
 import com.squads.app.data.escapeForTeamsHtml
@@ -92,6 +94,10 @@ class ChatsViewModel
         // Chat id → sender name, empty when Teams does not tell us who is typing.
         private val _typingSenders = MutableStateFlow<Map<String, String>>(emptyMap())
         val typingSenders: StateFlow<Map<String, String>> = _typingSenders
+
+        // How far the other person has read the open one-to-one chat, 0 when unknown.
+        private val _readUpTo = MutableStateFlow(0L)
+        val readUpTo: StateFlow<Long> = _readUpTo
 
         private val _isLoading = MutableStateFlow(false)
         val isLoading: StateFlow<Boolean> = _isLoading
@@ -327,7 +333,10 @@ class ChatsViewModel
                     when (event) {
                         is TrouterClient.Event.NewMessage -> onTrouterMessage(event)
                         is TrouterClient.Event.PresenceChanged -> onPresenceChanged(event)
-                        is TrouterClient.Event.ReadHorizonUpdate -> refreshChatsDebounced()
+                        is TrouterClient.Event.ReadHorizonUpdate -> {
+                            refreshChatsDebounced()
+                            event.marker?.let { showReadMarkers(event.chatId, listOf(it)) }
+                        }
                         is TrouterClient.Event.Connected -> {}
                         is TrouterClient.Event.Typing -> onTyping(event)
                         is TrouterClient.Event.Disconnected -> {}
@@ -336,7 +345,38 @@ class ChatsViewModel
             }
         }
 
+        // Whose reading counts. In Notes the member is you.
+        private fun ChatConversation.readerId(): String? = memberId?.takeIf { isOneOnOne && id != NOTES_CHAT_ID }
+
+        private fun showReadMarkers(
+            chatId: String,
+            markers: List<ReadMarker>,
+        ) {
+            val chat = _selectedChat.value ?: return
+            if (chat.id != chatId) return
+            val readerId = chat.readerId() ?: return
+            val upTo = markers.firstOrNull { it.userId == readerId }?.upTo ?: return
+            // Never backwards: a live event can be newer than the answer to a request.
+            _readUpTo.value = maxOf(_readUpTo.value, upTo)
+        }
+
+        private fun loadReadMarkers() {
+            val chat = _selectedChat.value ?: return
+            if (chat.readerId() == null) return
+            viewModelScope.launch {
+                try {
+                    showReadMarkers(chat.id, api.getReadMarkers(chat.id))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Loading read markers failed", e)
+                }
+            }
+        }
+
         private fun onTrouterConnected() {
+            // Markers that moved while the socket was down sent no event.
+            loadReadMarkers()
             viewModelScope.launch {
                 _chats.first { it.isNotEmpty() }
                 val memberIds = oneOnOneMemberIds()
@@ -459,6 +499,8 @@ class ChatsViewModel
             openChatJob?.cancel()
             resetOlderMessages()
             _selectedChat.value = chat
+            _readUpTo.value = 0L
+            loadReadMarkers()
             chatNotifier.activeChatId.value = chat.id
             chatNotifier.cancelForChat(chat.id)
             _messages.value = emptyList()
@@ -656,6 +698,7 @@ class ChatsViewModel
                         delay(if (trouterClient.isConnected.value) 30_000 else 10_000)
                         awaitForeground()
                         if (!networkMonitor.isOnline.value) continue
+                        if (!trouterClient.isConnected.value) loadReadMarkers()
                         try {
                             val fresh = chatRepository.refreshMessages(chatId)
                             val merged = mergeWithOptimistic(fresh)
@@ -712,6 +755,7 @@ class ChatsViewModel
                     }
                 }
             val chatId = _selectedChat.value?.id ?: return
+            loadReadMarkers()
             messageRefreshJob?.cancel()
             messageRefreshJob =
                 viewModelScope.launch {

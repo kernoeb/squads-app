@@ -446,6 +446,12 @@ class TeamsApiClient
             }
         }
 
+        /** How far each member of a chat has read. No list endpoint carries it for anyone but you. */
+        suspend fun getReadMarkers(chatId: String): List<ReadMarker> {
+            if (isDemoMode) return mockRepository.getReadMarkers(chatId)
+            return parseReadMarkers(authenticatedGet("${regionConfig.chatsvcThreadsBase()}/$chatId/consumptionhorizons", SCOPE_IC3))
+        }
+
         // ─── Mark as read ────────────────────────────────────────────
 
         suspend fun markChatAsRead(

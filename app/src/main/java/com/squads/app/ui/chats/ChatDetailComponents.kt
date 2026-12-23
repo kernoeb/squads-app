@@ -239,6 +239,7 @@ fun MessageRow(
     msg: ChatMessage,
     senderPhotoUrl: String? = null,
     isFirstInGroup: Boolean = true,
+    isLastRead: Boolean = false,
     onImageClick: (String) -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     onReactionClick: ((String) -> Unit)? = null,
@@ -255,203 +256,214 @@ fun MessageRow(
     val context = LocalContext.current
     val longPress by rememberUpdatedState(onLongClick ?: { copyMessageText(context, msg) })
 
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = { longPress() },
-                ).padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = messageRowTopPadding(isFirstInGroup),
-                    bottom = MESSAGE_ROW_BOTTOM_PADDING,
-                ),
-    ) {
-        Box(modifier = Modifier.width(40.dp)) {
-            if (isFirstInGroup) {
-                Avatar(
-                    name = msg.senderName,
-                    size = 32.dp,
-                    photoUrl = senderPhotoUrl,
-                )
-            }
-        }
-
-        Spacer(Modifier.width(10.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            if (isFirstInGroup) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        if (msg.isFromMe) "You" else msg.senderName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color =
-                            if (msg.isFromMe) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+    Box {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { longPress() },
+                    ).padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = messageRowTopPadding(isFirstInGroup),
+                        bottom = MESSAGE_ROW_BOTTOM_PADDING,
+                    ),
+        ) {
+            Box(modifier = Modifier.width(40.dp)) {
+                if (isFirstInGroup) {
+                    Avatar(
+                        name = msg.senderName,
+                        size = 32.dp,
+                        photoUrl = senderPhotoUrl,
                     )
+                }
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                if (isFirstInGroup) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (msg.isFromMe) "You" else msg.senderName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color =
+                                if (msg.isFromMe) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                        )
+                        Text(
+                            msg.timestamp.toTimeString() + if (msg.isEdited) " · Edited" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = subtitleColor,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                }
+
+                if (msg.replyToName != null) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .padding(bottom = 4.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(3.dp)
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                msg.replyToName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            if (!msg.replyToPreview.isNullOrBlank()) {
+                                Text(
+                                    msg.replyToPreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val contentBlocks =
+                    remember(msg.id, msg.contentHtml, msg.content, msg.imageUrls) {
+                        val parsed = HtmlParser.messageBlocks(msg.contentHtml, msg.content, msg.imageUrls)
+                        buildList {
+                            addAll(parsed)
+                            // Only the local demo picker can supply a content URI. Remote HTML stays HTTPS-only.
+                            if (msg.isFromMe && msg.id.startsWith("local-")) {
+                                msg.imageUrls.filter { it.startsWith("content://") }.forEach { add(ContentBlock.Image(it)) }
+                            }
+                        }
+                    }
+
+                contentBlocks.forEach { block ->
+                    when (block) {
+                        is ContentBlock.Image -> MessageImage(block, onImageClick)
+                        is ContentBlock.Text -> {
+                            val linkedText =
+                                remember(block.html, quoteBarColorArgb, codeBackgroundArgb) {
+                                    Html
+                                        .fromHtml(block.html, Html.FROM_HTML_MODE_COMPACT)
+                                        .withSafeLinks()
+                                        .withListMarkers(markerWidthPx = with(density) { 22.dp.roundToPx() })
+                                        .withParagraphGaps(gapPx = with(density) { 6.dp.roundToPx() })
+                                        .withInlineCode(codeBackgroundArgb)
+                                        .withQuoteBars(
+                                            color = quoteBarColorArgb,
+                                            barWidthPx = with(density) { 3.dp.toPx() },
+                                            gapPx = with(density) { 10.dp.roundToPx() },
+                                        ).trimKeepingIndent()
+                                }
+                            AndroidView(
+                                factory = { ctx ->
+                                    TextView(ctx).apply {
+                                        setTextColor(textColorArgb)
+                                        setLinkTextColor(linkColorArgb)
+                                        textSize = 15f
+                                        // Close to the line height of Teams, which reads less cramped.
+                                        setLineSpacing(0f, 1.15f)
+                                        movementMethod = LinkMovementMethod.getInstance()
+                                        // The TextView takes the touches for its links, so the row never sees this press.
+                                        var longPressed = false
+                                        setOnLongClickListener {
+                                            longPressed = true
+                                            longPress()
+                                            true
+                                        }
+                                        // Without this, lifting the finger after a long press on a link opens it too.
+                                        setOnTouchListener { _, event ->
+                                            if (event.actionMasked == MotionEvent.ACTION_DOWN) longPressed = false
+                                            if (event.actionMasked == MotionEvent.ACTION_UP && longPressed) {
+                                                event.action = MotionEvent.ACTION_CANCEL
+                                            }
+                                            false
+                                        }
+                                    }
+                                },
+                                update = { textView ->
+                                    textView.text = linkedText
+                                    textView.setTextColor(textColorArgb)
+                                    textView.setLinkTextColor(linkColorArgb)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                val files = remember(msg.fileNoticesHtml) { ChatMessageComposer.sharedFiles(msg.fileNoticesHtml) }
+                files.forEach { file ->
+                    FileChip(
+                        file = file,
+                        onClick = { file.url?.let { openExternalLink(context, Uri.parse(it)) } },
+                        onLongClick = { longPress() },
+                    )
+                }
+
+                // Only the first message of a group has a header to show it in.
+                if (msg.isEdited && !isFirstInGroup) {
                     Text(
-                        msg.timestamp.toTimeString() + if (msg.isEdited) " · Edited" else "",
+                        "Edited",
+                        modifier = Modifier.padding(top = 4.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = subtitleColor,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-            }
 
-            if (msg.replyToName != null) {
-                Row(
-                    modifier =
-                        Modifier
-                            .padding(bottom = 4.dp)
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .width(3.dp)
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            msg.replyToName,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (!msg.replyToPreview.isNullOrBlank()) {
-                            Text(
-                                msg.replyToPreview,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                // Reactions
+                if (msg.reactions.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        msg.reactions.forEach { reaction ->
+                            ReactionChip(
+                                reaction.emoji,
+                                reaction.count,
+                                imageUrl = reaction.imageUrl,
+                                selected = reaction.mine,
+                                // A reaction cached before keys were stored has none to send.
+                                onClick =
+                                    onReactionClick
+                                        ?.takeIf { reaction.key.isNotEmpty() }
+                                        ?.let { click -> { click(reaction.key) } },
                             )
                         }
                     }
                 }
             }
-
-            val contentBlocks =
-                remember(msg.id, msg.contentHtml, msg.content, msg.imageUrls) {
-                    val parsed = HtmlParser.messageBlocks(msg.contentHtml, msg.content, msg.imageUrls)
-                    buildList {
-                        addAll(parsed)
-                        // Only the local demo picker can supply a content URI. Remote HTML stays HTTPS-only.
-                        if (msg.isFromMe && msg.id.startsWith("local-")) {
-                            msg.imageUrls.filter { it.startsWith("content://") }.forEach { add(ContentBlock.Image(it)) }
-                        }
-                    }
-                }
-
-            contentBlocks.forEach { block ->
-                when (block) {
-                    is ContentBlock.Image -> MessageImage(block, onImageClick)
-                    is ContentBlock.Text -> {
-                        val linkedText =
-                            remember(block.html, quoteBarColorArgb, codeBackgroundArgb) {
-                                Html
-                                    .fromHtml(block.html, Html.FROM_HTML_MODE_COMPACT)
-                                    .withSafeLinks()
-                                    .withListMarkers(markerWidthPx = with(density) { 22.dp.roundToPx() })
-                                    .withParagraphGaps(gapPx = with(density) { 6.dp.roundToPx() })
-                                    .withInlineCode(codeBackgroundArgb)
-                                    .withQuoteBars(
-                                        color = quoteBarColorArgb,
-                                        barWidthPx = with(density) { 3.dp.toPx() },
-                                        gapPx = with(density) { 10.dp.roundToPx() },
-                                    ).trimKeepingIndent()
-                            }
-                        AndroidView(
-                            factory = { ctx ->
-                                TextView(ctx).apply {
-                                    setTextColor(textColorArgb)
-                                    setLinkTextColor(linkColorArgb)
-                                    textSize = 15f
-                                    // Close to the line height of Teams, which reads less cramped.
-                                    setLineSpacing(0f, 1.15f)
-                                    movementMethod = LinkMovementMethod.getInstance()
-                                    // The TextView takes the touches for its links, so the row never sees this press.
-                                    var longPressed = false
-                                    setOnLongClickListener {
-                                        longPressed = true
-                                        longPress()
-                                        true
-                                    }
-                                    // Without this, lifting the finger after a long press on a link opens it too.
-                                    setOnTouchListener { _, event ->
-                                        if (event.actionMasked == MotionEvent.ACTION_DOWN) longPressed = false
-                                        if (event.actionMasked == MotionEvent.ACTION_UP && longPressed) {
-                                            event.action = MotionEvent.ACTION_CANCEL
-                                        }
-                                        false
-                                    }
-                                }
-                            },
-                            update = { textView ->
-                                textView.text = linkedText
-                                textView.setTextColor(textColorArgb)
-                                textView.setLinkTextColor(linkColorArgb)
-                            },
-                        )
-                    }
-                }
-            }
-
-            val files = remember(msg.fileNoticesHtml) { ChatMessageComposer.sharedFiles(msg.fileNoticesHtml) }
-            files.forEach { file ->
-                FileChip(
-                    file = file,
-                    onClick = { file.url?.let { openExternalLink(context, Uri.parse(it)) } },
-                    onLongClick = { longPress() },
-                )
-            }
-
-            // Only the first message of a group has a header to show it in.
-            if (msg.isEdited && !isFirstInGroup) {
-                Text(
-                    "Edited",
-                    modifier = Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = subtitleColor,
-                )
-            }
-
-            // Reactions
-            if (msg.reactions.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    msg.reactions.forEach { reaction ->
-                        ReactionChip(
-                            reaction.emoji,
-                            reaction.count,
-                            imageUrl = reaction.imageUrl,
-                            selected = reaction.mine,
-                            // A reaction cached before keys were stored has none to send.
-                            onClick =
-                                onReactionClick
-                                    ?.takeIf { reaction.key.isNotEmpty() }
-                                    ?.let { click -> { click(reaction.key) } },
-                        )
-                    }
-                }
-            }
+        }
+        // In the row's side padding, so it moves no text when it appears.
+        if (isLastRead) {
+            Icon(
+                painterResource(R.drawable.ic_eye),
+                contentDescription = "Read",
+                modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp).size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

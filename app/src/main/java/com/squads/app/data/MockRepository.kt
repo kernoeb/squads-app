@@ -4,6 +4,9 @@ import java.time.LocalDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// Read markers compare with numeric message ids, so the message shown as read needs one.
+private const val DEMO_READ_MESSAGE_ID = "1000000000004"
+
 /**
  * Mock data repository for demo mode.
  * Provides realistic sample data for all screens.
@@ -73,6 +76,12 @@ class MockRepository
                 ChatConversation("c15", "Kevin O'Brien", "Merged, thanks for the review", now.minusDays(8), memberId = "kevin-id"),
             )
 
+        fun getReadMarkers(chatId: String): List<ReadMarker> =
+            getChats()
+                .filter { it.id == chatId }
+                .mapNotNull { it.memberId }
+                .map { ReadMarker(it, DEMO_READ_MESSAGE_ID.toLong()) }
+
         fun getMessages(chatId: String): List<ChatMessage> =
             when (chatId) {
                 "c1" ->
@@ -108,7 +117,7 @@ class MockRepository
                             fileNoticesHtml = "<p>📎 API-spec.pdf</p>",
                         ),
                         ChatMessage(
-                            id = "m4",
+                            id = DEMO_READ_MESSAGE_ID,
                             content = "Sure, just writing tests now",
                             senderName = "You",
                             senderId = myId,

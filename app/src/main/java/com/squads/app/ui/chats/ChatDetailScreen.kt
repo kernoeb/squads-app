@@ -96,6 +96,7 @@ import com.squads.app.data.ChatMessage
 import com.squads.app.data.NOTES_CHAT_ID
 import com.squads.app.data.PresenceAvailability
 import com.squads.app.data.graphProfilePhotoUrl
+import com.squads.app.data.lastReadMessageId
 import com.squads.app.ui.components.ChatAvatar
 import com.squads.app.ui.components.EmptyScreen
 import com.squads.app.ui.components.GlassBackdrop
@@ -188,6 +189,8 @@ fun ChatDetailScreen(
     }
 
     val reversedMessages = remember(messages) { messages.reversed() }
+    val readUpTo by viewModel.readUpTo.collectAsState()
+    val lastReadId = remember(messages, readUpTo) { lastReadMessageId(messages, readUpTo) }
     val itemIndexes = remember(reversedMessages) { messageItemIndexes(reversedMessages) }
     val search = rememberChatSearch(viewModel, messages)
 
@@ -423,6 +426,7 @@ fun ChatDetailScreen(
                                                     msg = msg,
                                                     senderPhotoUrl = graphProfilePhotoUrl(msg.senderObjectId),
                                                     isFirstInGroup = isFirstInGroup,
+                                                    isLastRead = msg.id == lastReadId,
                                                     onImageClick = { url -> fullscreenImageUrl = url },
                                                     onLongClick = { actionTarget = msg },
                                                     onReactionClick = { key ->
