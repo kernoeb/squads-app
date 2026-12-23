@@ -110,9 +110,46 @@ class MessageActionsTest {
         assertFalse(message(html = mention).canEdit())
         assertFalse(message(html = "<p>see <a href=\"https://example.com\">this</a></p>").canEdit())
         assertFalse(message(html = "<p><b>bold</b></p>").canEdit())
+        assertFalse(message(html = "<p><span style=\"color:#ff0000\">red</span></p>").canEdit())
+        assertFalse(message(html = "<p><span style=\"font-size:24px\">big</span></p>").canEdit())
+        assertTrue(message(html = "<p><span style=\"font-size:14px\">normal</span></p>").canEdit())
         val quote =
             "<blockquote itemtype=\"http://schema.skype.com/Reply\"><strong>Ana</strong>" +
                 "<div itemprop=\"preview\">see you</div></blockquote>"
         assertTrue(message(html = "$quote<p>plain</p>").canEdit())
+    }
+
+    private fun react(key: String): (ChatMessage) -> ChatMessage? = { if (it.hasMyReaction(key)) it else it.withReactionToggled(key, key) }
+
+    @Test
+    fun `two refused reactions both go away`() {
+        val original = message()
+        val pending = PendingActions(original)
+        val first = pending.start(original, react("like"))!!
+        pending.start(first, react("heart"))
+        assertFalse(pending.finish(react("like"), accepted = false))
+        assertTrue(pending.finish(react("heart"), accepted = false))
+        assertEquals(original, pending.toRestore)
+    }
+
+    @Test
+    fun `a refused edit goes away and an accepted reaction stays`() {
+        val original = message()
+        val edit = { msg: ChatMessage -> msg.copy(content = "new", contentHtml = "new", isEdited = true) }
+        val pending = PendingActions(original)
+        val edited = pending.start(original, edit)!!
+        pending.start(edited, react("like"))
+        pending.finish(edit, accepted = false)
+        pending.finish(react("like"), accepted = true)
+        assertEquals(original.withReactionToggled("like", "like"), pending.toRestore)
+    }
+
+    @Test
+    fun `accepted actions restore nothing`() {
+        val original = message()
+        val pending = PendingActions(original)
+        pending.start(original, react("like"))
+        assertTrue(pending.finish(react("like"), accepted = true))
+        assertEquals(null, pending.toRestore)
     }
 }

@@ -73,7 +73,7 @@ class ChatNotifier
             val pendingIntent =
                 PendingIntent.getActivity(
                     context,
-                    notificationIdFor(chatId),
+                    chatId.hashCode(),
                     intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
@@ -92,14 +92,14 @@ class ChatNotifier
                     .build()
 
             try {
-                NotificationManagerCompat.from(context).notify(notificationIdFor(chatId), notification)
+                NotificationManagerCompat.from(context).notify(chatId, NOTIFICATION_ID, notification)
             } catch (_: SecurityException) {
             }
         }
 
         fun cancelForChat(chatId: String) {
             if (chatId.isBlank()) return
-            NotificationManagerCompat.from(context).cancel(notificationIdFor(chatId))
+            NotificationManagerCompat.from(context).cancel(chatId, NOTIFICATION_ID)
         }
 
         fun cancelAll() {
@@ -122,12 +122,12 @@ class ChatNotifier
             return true
         }
 
-        private fun notificationIdFor(chatId: String): Int = NOTIFICATION_ID_BASE + (chatId.hashCode() and 0x7FFF)
-
         companion object {
             const val CHANNEL_ID = "chat_messages"
             const val EXTRA_OPEN_CHAT_ID = "open_chat_id"
-            private const val NOTIFICATION_ID_BASE = 41_000
+
+            // The same for every chat: the chat id is the tag.
+            private const val NOTIFICATION_ID = 41_000
             private const val MAX_SEEN = 128
         }
     }

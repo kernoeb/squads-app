@@ -172,7 +172,7 @@ private fun MainApp(
 
     LaunchedEffect(pendingChatId) {
         if (!pendingChatId.isNullOrBlank()) {
-            navigator.openInTab(ChatsList, ChatDetail(chatId = pendingChatId))
+            navigator.openChat(pendingChatId)
             onPendingChatConsumed()
         }
     }

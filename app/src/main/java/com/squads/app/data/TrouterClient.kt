@@ -34,7 +34,7 @@ import javax.inject.Singleton
 
 private const val TAG = "Trouter"
 private const val REGISTRAR_RENEW_INTERVAL_MS = 45 * 60 * 1000L
-private const val HANDSHAKE_TIMEOUT_MS = 30_000L
+private const val HANDSHAKE_TIMEOUT_MS = 60_000L
 
 @Singleton
 class TrouterClient
@@ -170,7 +170,16 @@ class TrouterClient
 
             Log.d(TAG, "Connecting to $baseUrl")
             // Track the handshake too: a failure can arrive before onOpen or after stop().
-            ws = wsClient.newWebSocket(request, TrouterListener())
+            val socket = wsClient.newWebSocket(request, TrouterListener())
+            ws = socket
+            // The socket has no read timeout, so a server that stops answering would leave it waiting forever.
+            scope?.launch {
+                delay(HANDSHAKE_TIMEOUT_MS)
+                if (ws === socket && !_isConnected.value) {
+                    Log.w(TAG, "Handshake timed out, reconnecting")
+                    dropAndReconnect(socket)
+                }
+            }
         }
 
         private fun scheduleReconnect() {
@@ -255,6 +264,16 @@ class TrouterClient
                 handleDisconnect(shouldReconnect = true)
             }
 
+            // OkHttp calls onClosed only once we close too, so a close by the server must reconnect from here.
+            override fun onClosing(
+                webSocket: WebSocket,
+                code: Int,
+                reason: String,
+            ) {
+                Log.d(TAG, "Server closed the socket: $code")
+                dropAndReconnect(webSocket)
+            }
+
             override fun onClosed(
                 webSocket: WebSocket,
                 code: Int,
@@ -310,12 +329,6 @@ class TrouterClient
                         }
                     webSocket.send("5:::$auth")
                     Log.d(TAG, "Auth sent")
-                    // The socket has no read timeout, so a server that never answers would leave it waiting forever.
-                    delay(HANDSHAKE_TIMEOUT_MS)
-                    if (ws === webSocket && !_isConnected.value) {
-                        Log.w(TAG, "No answer to auth, reconnecting")
-                        dropAndReconnect(webSocket)
-                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

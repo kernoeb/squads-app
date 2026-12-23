@@ -126,8 +126,8 @@ object ChatMessageComposer {
             val fileType = file.optString("fileType", "").lowercase()
             val fileName =
                 file
-                    .optString("fileName", "")
-                    .ifBlank { file.optString("title", "") }
+                    .str("fileName")
+                    .ifBlank { file.str("title") }
                     .ifBlank { "Attachment" }
             val fileInfo = file.optJSONObject("fileInfo")
             val isBlocked = isBlockedFile(file)
@@ -137,9 +137,9 @@ object ChatMessageComposer {
 
             val objectUrl =
                 file
-                    .optString("objectUrl", "")
-                    .ifBlank { fileInfo?.optString("shareUrl", "").orEmpty() }
-                    .ifBlank { fileInfo?.optString("fileUrl", "").orEmpty() }
+                    .str("objectUrl")
+                    .ifBlank { fileInfo?.str("shareUrl").orEmpty() }
+                    .ifBlank { fileInfo?.str("fileUrl").orEmpty() }
 
             // Avoid duplicating a link already present in the message body.
             if (!isBlocked && objectUrl.isNotBlank() && objectUrl in links) continue

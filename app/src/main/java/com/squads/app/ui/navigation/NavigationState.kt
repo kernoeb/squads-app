@@ -103,6 +103,13 @@ class Navigator(
         state.topLevelRoute = tab
     }
 
+    /** Opens a chat from its notification. If its page is already on screen, it stays: closing it would stop its polling. */
+    fun openChat(chatId: String) {
+        val top = state.backStacks[ChatsList]?.lastOrNull()
+        if (state.topLevelRoute == ChatsList && top is ChatDetail && top.chatId == chatId) return
+        openInTab(ChatsList, ChatDetail(chatId = chatId))
+    }
+
     fun openFromSearch(
         tab: NavKey,
         route: SearchTarget,

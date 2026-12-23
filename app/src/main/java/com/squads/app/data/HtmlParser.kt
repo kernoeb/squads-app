@@ -46,7 +46,7 @@ const val PARAGRAPH_END_MARK = '\u2064'
 private const val REPLY_SELECTOR = "blockquote[itemtype=http://schema.skype.com/Reply]"
 private const val RICH_CONTENT_SELECTOR =
     "a[href], [itemtype=http://schema.skype.com/Mention], b, strong, i, em, u, s, strike, del, code, pre, codeblock, " +
-        "ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6"
+        "ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6, hr, sub, sup, mark, big, small, font, [style*=color]"
 
 data class ParsedMessage(
     val text: String,
@@ -115,6 +115,8 @@ object HtmlParser {
     fun hasRichContent(html: String): Boolean {
         val doc = Jsoup.parse(html)
         doc.select(REPLY_SELECTOR).remove()
+        // Turns a font size that differs from normal text into <big> or <small>.
+        keepFontSizes(doc)
         return doc.selectFirst(RICH_CONTENT_SELECTOR) != null
     }
 

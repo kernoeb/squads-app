@@ -136,6 +136,8 @@ fun SwipeToReply(
     val thresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
     val haptic = LocalHapticFeedback.current
     var pastThreshold by remember { mutableStateOf(false) }
+    // The gesture outlives an edit of the message, and must quote the new text.
+    val currentOnReply by rememberUpdatedState(onReply)
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Icon(
@@ -167,7 +169,7 @@ fun SwipeToReply(
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
-                                if (pastThreshold) onReply()
+                                if (pastThreshold) currentOnReply()
                                 pastThreshold = false
                                 scope.launch { offsetX.animateTo(0f) }
                             },

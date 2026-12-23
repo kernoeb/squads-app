@@ -324,7 +324,9 @@ private fun EventDetailSheet(
         if (event.location != null) DetailRow(painterResource(R.drawable.ic_map_pin), event.location)
         if (event.isOnlineMeeting) DetailRow(painterResource(R.drawable.ic_video), "Join online meeting")
 
-        if (event.responseStatus != "organizer") {
+        // Graph refuses an answer to your own events. One without guests can come back as "none".
+        val isOwnEvent = event.responseStatus == "organizer" || (event.responseStatus == "none" && event.attendees.isEmpty())
+        if (!isOwnEvent) {
             Spacer(Modifier.height(16.dp))
             Text("RSVP", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))

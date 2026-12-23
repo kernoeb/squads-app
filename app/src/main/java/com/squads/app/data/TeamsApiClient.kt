@@ -1229,7 +1229,6 @@ class TeamsApiClient
             conversationId: String,
             messageId: String,
             html: String,
-            hasImages: Boolean = false,
             hasFiles: Boolean = false,
         ) {
             if (isDemoMode) return
@@ -1242,9 +1241,8 @@ class TeamsApiClient
                     .put("messagetype", "RichText/Html")
                     .put("contenttype", "text")
                     .put("properties", JSONObject().put("edittime", System.currentTimeMillis().toString()))
-            if (hasImages || hasFiles) {
-                ChatMessageComposer.keepAttachments(body, JSONObject(httpGet(url, token)), hasFiles)
-            }
+            // Always read again: a picture without a preview is attached too, but the chat does not show it.
+            ChatMessageComposer.keepAttachments(body, JSONObject(httpGet(url, token)), hasFiles)
             httpSend("PUT", url, body.toString(), token)
         }
 
@@ -1323,7 +1321,7 @@ class TeamsApiClient
                         return@mapNotNull null
                     }
                     val preview = file.optJSONObject("filePreview")
-                    preview?.optString("previewUrl", "")?.ifEmpty { null }
+                    preview?.str("previewUrl")?.ifEmpty { null }
                 }
             } catch (e: Exception) {
                 emptyList()

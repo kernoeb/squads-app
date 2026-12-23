@@ -48,3 +48,40 @@ internal fun editedHtml(
     if (quote.isEmpty() && before.isEmpty() && after.isEmpty()) return escaped
     return "$quote$before<p>$escaped</p>$after"
 }
+
+/** The actions on one message that Teams has not all answered yet. */
+internal class PendingActions(
+    message: ChatMessage,
+) {
+    // The message as Teams has it, null once deleted.
+    private var confirmed: ChatMessage? = message
+    private var running = 0
+    private var failed = false
+
+    var shown: ChatMessage? = message
+        private set
+
+    /** What to put back after the last action, or null when Teams accepted them all. */
+    val toRestore: ChatMessage? get() = confirmed.takeIf { failed }
+
+    fun start(
+        current: ChatMessage,
+        change: (ChatMessage) -> ChatMessage?,
+    ): ChatMessage? {
+        // A refresh has replaced the message since the last action.
+        if (current != shown) confirmed = current
+        running++
+        shown = change(current)
+        return shown
+    }
+
+    /** Returns true when no other action is waiting. */
+    fun finish(
+        change: (ChatMessage) -> ChatMessage?,
+        accepted: Boolean,
+    ): Boolean {
+        if (accepted) confirmed = confirmed?.let(change) else failed = true
+        running--
+        return running == 0
+    }
+}

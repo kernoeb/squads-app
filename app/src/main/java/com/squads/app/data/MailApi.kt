@@ -201,7 +201,7 @@ class MailApi
                     visibleAttachments +=
                         MailAttachment(
                             id = attId,
-                            name = att.optString("name", "Attachment"),
+                            name = att.str("name", "Attachment"),
                             contentType = contentType,
                             size = att.optLong("size", 0L),
                             isInline = false,
