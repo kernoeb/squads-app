@@ -27,14 +27,18 @@ class NetworkMonitor
 
         val isOnline: StateFlow<Boolean> =
             callbackFlow {
+                // Losing one network does not mean offline: Wi-Fi and mobile data are often up together.
+                val networks = mutableSetOf<Network>()
                 val callback =
                     object : ConnectivityManager.NetworkCallback() {
                         override fun onAvailable(network: Network) {
+                            networks += network
                             trySend(true)
                         }
 
                         override fun onLost(network: Network) {
-                            trySend(false)
+                            networks -= network
+                            trySend(networks.isNotEmpty())
                         }
                     }
                 val request =
@@ -42,9 +46,9 @@ class NetworkMonitor
                         .Builder()
                         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         .build()
-                connectivityManager.registerNetworkCallback(request, callback)
-
+                // Sent first, so it cannot overwrite what the callback reports.
                 trySend(connectivityManager.activeNetwork != null)
+                connectivityManager.registerNetworkCallback(request, callback)
 
                 awaitClose { connectivityManager.unregisterNetworkCallback(callback) }
             }.stateIn(CoroutineScope(Dispatchers.Default), SharingStarted.Eagerly, true)
