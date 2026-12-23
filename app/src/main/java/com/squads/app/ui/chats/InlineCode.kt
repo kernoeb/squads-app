@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
 import android.widget.TextView
+import androidx.core.graphics.withClip
 import com.squads.app.data.CODE_MARK
 
 // Inline code gets a rounded box, as in Teams. The marks HtmlParser put around it become
@@ -79,12 +81,20 @@ internal class MessageTextView(
                 if (from == to) continue
                 // From the baseline: the line's own height also holds the line spacing and paragraph gap.
                 val baseline = layout.getLineBaseline(line)
-                val left = minOf(from, to) + inset
-                val right = maxOf(from, to) - inset
+                val lineLeft = minOf(from, to)
+                val lineRight = maxOf(from, to)
+                // Where the code wraps, the box runs past the clip, so its border stays open there.
+                val isRtl = layout.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT
+                val openLeft = line != (if (isRtl) lastLine else firstLine)
+                val openRight = line != (if (isRtl) firstLine else lastLine)
+                val left = if (openLeft) lineLeft - 2 * radius else lineLeft + inset
+                val right = if (openRight) lineRight + 2 * radius else lineRight - inset
                 val top = (baseline + paint.fontMetrics.ascent).coerceAtLeast(inset)
                 val bottom = baseline + paint.fontMetrics.descent
-                canvas.drawRoundRect(left, top, right, bottom, radius, radius, fill)
-                canvas.drawRoundRect(left, top, right, bottom, radius, radius, border)
+                canvas.withClip(lineLeft, 0f, lineRight, height.toFloat()) {
+                    drawRoundRect(left, top, right, bottom, radius, radius, fill)
+                    drawRoundRect(left, top, right, bottom, radius, radius, border)
+                }
             }
         }
     }
