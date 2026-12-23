@@ -7,6 +7,7 @@ import android.net.Uri
 import android.text.Html
 import android.text.method.LinkMovementMethod
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
@@ -17,10 +18,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,11 +59,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -82,6 +89,9 @@ import com.squads.app.data.trimKeepingIndent
 import com.squads.app.ui.components.Avatar
 import com.squads.app.ui.components.ReactionChip
 import com.squads.app.ui.mail.openExternalLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -254,6 +264,9 @@ fun MessageRow(
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
 
     val context = LocalContext.current
+    val rowPress = remember { MutableInteractionSource() }
+    val textPress = remember { TextPress(rowPress) }
+    val scope = rememberCoroutineScope()
     val longPress by rememberUpdatedState(onLongClick ?: { copyMessageText(context, msg) })
 
     Box {
@@ -261,7 +274,10 @@ fun MessageRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .onPlaced { textPress.row = it }
                     .combinedClickable(
+                        interactionSource = rowPress,
+                        indication = LocalIndication.current,
                         onClick = {},
                         onLongClick = { longPress() },
                     ).padding(
@@ -378,7 +394,9 @@ fun MessageRow(
                                             gapPx = with(density) { 10.dp.roundToPx() },
                                         ).trimKeepingIndent()
                                 }
+                            var textCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                             AndroidView(
+                                modifier = Modifier.onPlaced { textCoordinates = it },
                                 factory = { ctx ->
                                     TextView(ctx).apply {
                                         setTextColor(textColorArgb)
@@ -396,6 +414,7 @@ fun MessageRow(
                                         }
                                         // Without this, lifting the finger after a long press on a link opens it too.
                                         setOnTouchListener { _, event ->
+                                            textPress.onTouch(event, textCoordinates, scope)
                                             if (event.actionMasked == MotionEvent.ACTION_DOWN) longPressed = false
                                             if (event.actionMasked == MotionEvent.ACTION_UP && longPressed) {
                                                 event.action = MotionEvent.ACTION_CANCEL
@@ -465,6 +484,44 @@ fun MessageRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** Shows the row's press highlight when the finger is on its text: the TextView takes those touches for its links. */
+private class TextPress(
+    private val interactions: MutableInteractionSource,
+) {
+    var row: LayoutCoordinates? = null
+    private var pending: Job? = null
+    private var press: PressInteraction.Press? = null
+
+    fun onTouch(
+        event: MotionEvent,
+        text: LayoutCoordinates?,
+        scope: CoroutineScope,
+    ) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val row = row?.takeIf { it.isAttached } ?: return
+                if (text?.isAttached != true) return
+                val position = row.localPositionOf(text, Offset(event.x, event.y))
+                pending?.cancel()
+                pending =
+                    scope.launch {
+                        // Same wait as Compose, so a scroll does not flash the row.
+                        delay(ViewConfiguration.getTapTimeout().toLong())
+                        press = PressInteraction.Press(position).also { interactions.tryEmit(it) }
+                    }
+            }
+            MotionEvent.ACTION_UP -> end { PressInteraction.Release(it) }
+            MotionEvent.ACTION_CANCEL -> end { PressInteraction.Cancel(it) }
+        }
+    }
+
+    private fun end(interaction: (PressInteraction.Press) -> PressInteraction) {
+        pending?.cancel()
+        press?.let { interactions.tryEmit(interaction(it)) }
+        press = null
     }
 }
 
