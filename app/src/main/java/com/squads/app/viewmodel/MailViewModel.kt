@@ -234,6 +234,7 @@ class MailViewModel
                         if (_selectedMail.value?.id != mail.id) return@coroutineScope
                         _selectedMail.value = detail
                         _authToken.value = token
+                        if (!detail.isRead) updateRead(detail, isRead = true, notify = false)
                     }
                 } catch (e: Exception) {
                     Log.w("MailViewModel", "Failed to load mail detail", e)
@@ -267,6 +268,7 @@ class MailViewModel
                         if (openingMailId != mailId) return@coroutineScope
                         _selectedMail.value = detail
                         _authToken.value = token
+                        if (!detail.isRead) updateRead(detail, isRead = true, notify = false)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -293,21 +295,29 @@ class MailViewModel
         fun toggleRead(mail: MailMessage) {
             val current = _selectedMail.value ?: return
             if (current.id != mail.id || _isDetailLoading.value || mail.id in _readUpdates.value) return
-            val next = !current.isRead
-            _readUpdates.value += current.id
-            _selectedMail.value = current.copy(isRead = next)
+            updateRead(current, isRead = !current.isRead, notify = true)
+        }
+
+        private fun updateRead(
+            mail: MailMessage,
+            isRead: Boolean,
+            notify: Boolean,
+        ) {
+            if (mail.id in _readUpdates.value) return
+            _readUpdates.value += mail.id
+            _selectedMail.value = mail.copy(isRead = isRead)
             viewModelScope.launch {
                 try {
-                    mailRepository.setRead(mail.id, next)
-                    _statusMessage.tryEmit(if (next) "Marked as read" else "Marked as unread")
+                    mailRepository.setRead(mail.id, isRead)
+                    if (notify) _statusMessage.tryEmit(if (isRead) "Marked as read" else "Marked as unread")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w("MailViewModel", "Toggle read failed: ${e.javaClass.simpleName}")
+                    Log.w("MailViewModel", "Read update failed: ${e.javaClass.simpleName}")
                     if (_selectedMail.value?.id == mail.id) {
-                        _selectedMail.value = _selectedMail.value?.copy(isRead = !next)
+                        _selectedMail.value = _selectedMail.value?.copy(isRead = !isRead)
                     }
-                    _statusMessage.tryEmit("Could not update read status.")
+                    if (notify) _statusMessage.tryEmit("Could not update read status.")
                 } finally {
                     _readUpdates.value -= mail.id
                 }
