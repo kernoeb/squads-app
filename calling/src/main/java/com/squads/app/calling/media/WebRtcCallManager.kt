@@ -66,6 +66,8 @@ enum class CallQuality {
 }
 
 data class CallStats(
+    val sentAudioPackets: Long = 0,
+    val audioPackets: Long = 0,
     val packetsByMid: Map<String, Long> = emptyMap(),
     val decodedByMid: Map<String, Long> = emptyMap(),
     val quality: CallQuality = CallQuality.UNKNOWN,
@@ -358,6 +360,8 @@ class WebRtcCallManager
                         offer = preparedOffer.signaledOffer,
                         browserOfferSdp = preparedOffer.browserOfferSdp,
                     )
+                val directions = NgcSdpTranslator.parse(browserAnswer).media.map { "${it.kind}:${it.direction() ?: "sendrecv"}" }
+                Log.i(TAG, "Answer directions: $directions")
                 pc.awaitSetRemoteDescription(SessionDescription(SessionDescription.Type.ANSWER, browserAnswer))
                 NgcSdpTranslator.extractStreamIds(teamsAnswerSdp, preparedOffer.signaledOffer)
             }
@@ -592,6 +596,8 @@ class WebRtcCallManager
 
                 val packets = mutableMapOf<String, Long>()
                 val decoded = mutableMapOf<String, Long>()
+                var sentAudioPackets = 0L
+                var audioPackets = 0L
                 var totalReceived = 0L
                 var totalLost = 0L
                 var videoWidth: Int? = null
@@ -600,10 +606,14 @@ class WebRtcCallManager
                 var videoCodecId: String? = null
 
                 for (s in stats) {
-                    if (s.type != "inbound-rtp") continue
                     val kind = s.members["kind"]?.toString() ?: s.members["mediaType"]?.toString()
+                    if (s.type == "outbound-rtp" && kind == "audio") {
+                        sentAudioPackets += (s.members["packetsSent"] as? Number)?.toLong() ?: 0L
+                    }
+                    if (s.type != "inbound-rtp") continue
                     val recv = (s.members["packetsReceived"] as? Number)?.toLong() ?: 0L
                     val lost = (s.members["packetsLost"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                    if (kind == "audio") audioPackets += recv
                     totalReceived += recv
                     totalLost += lost
                     if (kind == "video") {
@@ -653,6 +663,8 @@ class WebRtcCallManager
 
                 onStats(
                     CallStats(
+                        sentAudioPackets = sentAudioPackets,
+                        audioPackets = audioPackets,
                         decodedByMid = decoded,
                         packetsByMid = packets,
                         quality = quality,

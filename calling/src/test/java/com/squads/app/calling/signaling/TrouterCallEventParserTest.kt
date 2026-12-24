@@ -165,4 +165,13 @@ class TrouterCallEventParserTest {
             FlightProxySignaling.routedUrl("https://evil.example.com/v1/call")
         }
     }
+
+    @Test
+    fun `conversation diagnostics retain only known numeric codes`() {
+        val body =
+            JSONObject(
+                """{"conversationEnd":{"code":403,"subCode":"1234","phrase":"private"},"token":{"code":42},"error":{"code":"private"}}""",
+            )
+        assertEquals(mapOf("conversationEnd.code" to 403, "conversationEnd.subCode" to 1234), TrouterCallEventParser.endCodes(body))
+    }
 }

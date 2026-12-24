@@ -23,6 +23,7 @@ interface CallHost {
     val isDemoMode: Boolean
     val region: String?
     val currentSurl: String?
+    val validatedNetwork: Long?
     val currentEpid: String
     val events: Flow<CallEvent>
 

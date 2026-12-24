@@ -177,6 +177,34 @@ object TrouterCallEventParser {
         return callId to event
     }
 
+    // Only known paths and integer status codes may reach logcat.
+    internal fun endCodes(body: JSONObject): Map<String, Int> =
+        buildMap {
+            fun visit(
+                node: JSONObject,
+                prefix: String,
+                depth: Int,
+            ) {
+                for (field in listOf("code", "subCode", "subcode", "statusCode", "responseCode")) {
+                    node.optString(field).toIntOrNull()?.let { put(prefix + field, it) }
+                }
+                if (depth == 3) return
+                for (field in listOf(
+                    "conversationEnd",
+                    "conversationTransactionEnd",
+                    "callTransactionEnd",
+                    "callEnd",
+                    "resultInfo",
+                    "error",
+                    "reason",
+                    "diagnostics",
+                )) {
+                    node.optJSONObject(field)?.let { visit(it, "$prefix$field.", depth + 1) }
+                }
+            }
+            visit(body, "", 0)
+        }
+
     /**
      * Decodes a Trouter push body (`{evt, gp}` or `{evt, cp}`) for incoming calls (`evt` 107 / 109).
      */

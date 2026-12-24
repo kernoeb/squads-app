@@ -79,10 +79,12 @@ class TeamsCallHost
         private val auth: AuthManager,
         private val config: RegionConfig,
         private val socket: TrouterClient,
+        private val network: com.squads.app.data.NetworkMonitor,
         inbox: CallInbox,
     ) : CallHost {
         override val events = inbox.events
         override val region get() = config.region
+        override val validatedNetwork get() = network.validatedRoute.value?.networkHandle
         override val currentEpid get() = socket.currentEpid
         override val currentSurl get() = socket.currentSurl
         override val isDemoMode get() = auth.isDemoMode

@@ -334,7 +334,14 @@ private fun ActiveCallScreen(
         when (phase) {
             is CallPhase.Outgoing -> phase.status
             is CallPhase.InLobby -> "Waiting in lobby…"
-            is CallPhase.Connected -> formatDuration((nowMs - phase.connectedAtMs).coerceAtLeast(0L))
+            is CallPhase.Connected ->
+                if (state.recovering) {
+                    "Reconnecting…"
+                } else {
+                    formatDuration(
+                        (nowMs - phase.connectedAtMs).coerceAtLeast(0L),
+                    )
+                }
             is CallPhase.Ended -> phase.reason
             else -> ""
         }
@@ -673,7 +680,7 @@ private fun ActiveCallBanner(
         when (phase) {
             is CallPhase.Outgoing -> "${phase.title} · ${phase.status}"
             is CallPhase.InLobby -> "${phase.title} · Lobby"
-            is CallPhase.Connected -> "${phase.title} · Active"
+            is CallPhase.Connected -> if (state.recovering) "${phase.title} · Reconnecting…" else "${phase.title} · Active"
             else -> "Call"
         }
     Box(

@@ -79,6 +79,7 @@ sealed class CallPhase {
 
 data class CallUiState(
     val phase: CallPhase = CallPhase.Idle,
+    val recovering: Boolean = false,
     val isMuted: Boolean = false,
     val isCameraOn: Boolean = false,
     val isFrontCamera: Boolean = true,
@@ -118,6 +119,17 @@ class CallEngine
 
         // Active call session state
         @Volatile private var activeCallId: String? = null
+
+        @Volatile private var meetingJoinId: String? = null
+        private var joinDeadline: Job? = null
+
+        private var allowSlowRetry = false
+
+        @Volatile private var mediaNetwork: Long? = null
+
+        @Volatile private var retryMeeting: ParsedMeetingUrl? = null
+
+        @Volatile private var probe: RecoveryProbe? = null
         private var activeChainId: String = ""
         private var activeTitle: String = ""
         private var activePhotoId: String? = null
@@ -370,11 +382,18 @@ class CallEngine
         private suspend fun joinTeamsMeeting(
             parsed: ParsedMeetingUrl,
             title: String,
+            closePrevious: (suspend () -> Unit)? = null,
         ) {
+            val retry = closePrevious != null
+            allowSlowRetry = !retry
+            retryMeeting = parsed
+            mediaNetwork = api.validatedNetwork
+            if (retry) muteState.toggleLocal()
             clearEndedJob?.cancel()
             val callId = UUID.randomUUID().toString()
             val chainId = UUID.randomUUID().toString()
             activeCallId = callId
+            meetingJoinId = callId
             activeChainId = chainId
             activeTitle = title
             activePhotoId = null
@@ -390,13 +409,20 @@ class CallEngine
 
             _uiState.value =
                 CallUiState(
-                    phase = CallPhase.Outgoing(title = title, status = "Joining meeting…"),
+                    phase = CallPhase.Outgoing(title = title, status = if (retry) "Rejoining meeting…" else "Joining meeting…"),
+                    isMuted = retry,
                     activeRoute = audioRoutes.activeRoute.value,
                     availableRoutes = audioRoutes.availableRoutes.value,
                 )
             CallForegroundService.updateOngoing(context, title, "Joining meeting…")
 
             try {
+                if (closePrevious != null) {
+                    Log.i(TAG, "Closing previous meeting session")
+                    closePrevious()
+                    if (activeCallId != callId) return
+                    Log.i(TAG, "Previous cleanup complete; starting new subscription")
+                }
                 val surl = ensureTrouterSurl(callId) ?: return
                 val me = api.getMe()
                 val localParticipant =
@@ -428,6 +454,7 @@ class CallEngine
                         }
                     }
                 if (activeCallId != callId) return
+                if (retry) Log.i(TAG, "Rejoin subscription accepted")
                 activeConversation = subscribed
                 subscribed.roster?.let { updateRoster(it) }
 
@@ -443,6 +470,7 @@ class CallEngine
                 if (activeCallId != callId) return
                 activePreparedOffer = preparedOffer
 
+                if (retry) Log.i(TAG, "Posting rejoin offer")
                 val joined =
                     signaling.joinMeeting(
                         subscribed = subscribed,
@@ -640,6 +668,29 @@ class CallEngine
 
         // ─── Trouter callbacks ───────────────────────────────────────
 
+        // A running meeting can retire the preliminary subscription before the join answer arrives.
+        @Synchronized private fun deferSubscriptionEnd(
+            id: String,
+            codes: Map<String, Int>,
+        ): Boolean {
+            if (activeCallId != id) return true
+            if (!isMeetingHandoff(codes, meetingJoinId == id, _uiState.value.phase is CallPhase.Outgoing)) return false
+            if (joinDeadline == null) {
+                Log.i(TAG, "Waiting for active meeting answer")
+                joinDeadline =
+                    scope.launch {
+                        delay(30_000)
+                        synchronized(this@CallEngine) {
+                            if (activeCallId == id && _uiState.value.phase is CallPhase.Outgoing) {
+                                _errors.trySend("Teams did not confirm the meeting. Please try again.")
+                                hangUp()
+                            }
+                        }
+                    }
+            }
+            return true
+        }
+
         private suspend fun handleCallCallback(cb: CallEvent.CallCallback) {
             val json =
                 try {
@@ -688,7 +739,15 @@ class CallEngine
                     val reason = if (event.phrase.isNotBlank()) event.phrase else "Call ended"
                     finishCall(reason)
                 }
-                CallCallbackEvent.ConversationEnd -> finishCall("Meeting ended")
+                CallCallbackEvent.ConversationEnd -> {
+                    val codes = TrouterCallEventParser.endCodes(json)
+                    Log.i(TAG, "ConversationEnd outgoing=${_uiState.value.phase is CallPhase.Outgoing} codes=$codes")
+                    if (deferSubscriptionEnd(callId, codes)) return
+                    if (_uiState.value.phase is CallPhase.Outgoing) {
+                        _errors.trySend("Teams ended the connection before you could join. Please try again.")
+                    }
+                    finishCall("Meeting ended")
+                }
                 is CallCallbackEvent.Other -> Unit
             }
         }
@@ -976,11 +1035,15 @@ class CallEngine
             iceReady = state == PeerConnection.IceConnectionState.CONNECTED || state == PeerConnection.IceConnectionState.COMPLETED
             if (iceReady) health.restored()
             if (state == PeerConnection.IceConnectionState.DISCONNECTED || state == PeerConnection.IceConnectionState.FAILED) {
+                if (probe == null && _uiState.value.phase is CallPhase.Connected) {
+                    val stats = _uiState.value.callStats
+                    probe = RecoveryProbe(stats.audioPackets, stats.decodedByMid, activePreparedOffer?.shareMid)
+                }
                 health.lost(SystemClock.elapsedRealtime(), state == PeerConnection.IceConnectionState.FAILED)
             }
             _uiState.update { state ->
                 val phase = state.phase as? CallPhase.Connected ?: return@update state
-                state.copy(phase = phase.copy(iceConnected = iceReady))
+                state.copy(recovering = probe != null, phase = phase.copy(iceConnected = iceReady))
             }
         }
 
@@ -1021,7 +1084,7 @@ class CallEngine
                             callbacks,
                             offer.teamsSdp,
                             UUID.randomUUID().toString(),
-                            if (_uiState.value.isCameraOn) listOf("Audio", "Video") else listOf("Audio"),
+                            if (prior.cameraMid != null) listOf("Audio", "Video") else listOf("Audio"),
                             activeIsOneToOne,
                             chain,
                         )
@@ -1052,6 +1115,72 @@ class CallEngine
             }
         }
 
+        @Synchronized private fun verifyRecovery(
+            id: String,
+            stats: CallStats,
+        ) {
+            val check = probe ?: return
+            if (activeCallId != id || restartJob?.isActive == true) return
+            if (!iceReady) {
+                if (api.currentSurl != null &&
+                    retryMeeting != null &&
+                    check.stalledOnNewNetwork(
+                        mediaNetwork,
+                        api.validatedNetwork,
+                        stats.audioPackets,
+                        stats.decodedByMid,
+                        subscribedSourcesByMid.keys.toSet(),
+                    )
+                ) {
+                    Log.i(TAG, "Fast rejoin on validated network change")
+                    rejoinStalledMeeting()
+                }
+                return
+            }
+            val result =
+                check.sample(
+                    SystemClock.elapsedRealtime(),
+                    stats.audioPackets,
+                    stats.decodedByMid,
+                    subscribedSourcesByMid.keys.toSet(),
+                )
+            Log.i(TAG, "Media recovery: $result audio=${stats.audioPackets} decoded=${stats.decodedByMid.values.sum()}")
+            if (result == RecoveryResult.WAIT) return
+            probe = null
+            _uiState.update { it.copy(recovering = false) }
+            if (result == RecoveryResult.RESUMED) mediaNetwork = api.validatedNetwork
+            if (result == RecoveryResult.STALLED) {
+                if (allowSlowRetry) rejoinStalledMeeting() else _errors.trySend("Incoming media stalled. Please reconnect.")
+            }
+        }
+
+        private fun rejoinStalledMeeting() {
+            val meeting = retryMeeting
+            if (meeting == null || api.currentSurl == null) {
+                _errors.trySend("Incoming media stalled. Please reconnect.")
+                return
+            }
+            val title = activeTitle
+            val leg = activeCallLegUrl
+            val chain = activeChainId
+            Log.i(TAG, "Rejoining meeting after media stall")
+            val conversation = activeConversation
+            val participant = activeLocalParticipant
+            finishCall("Reconnecting")
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                joinTeamsMeeting(meeting, title) {
+                    // Teams reuses our endpoint across subscriptions. Finish both old requests first.
+                    if (leg != null) {
+                        runCatching { signaling.endCallLeg(leg, chain) }
+                            .onFailure { Log.w(TAG, "Previous leg cleanup failed: ${it.javaClass.simpleName}") }
+                    }
+                    if (conversation != null && participant != null) {
+                        signaling.leaveConversation(conversation, participant, cancel = false, chainId = chain)
+                    }
+                }
+            }
+        }
+
         private fun startStatsLogging() {
             val id = activeCallId ?: return
             val connected = _uiState.value.phase as? CallPhase.Connected ?: return
@@ -1061,7 +1190,7 @@ class CallEngine
             statsJob =
                 scope.launch {
                     while (true) {
-                        delay(3_000)
+                        delay(if (probe != null) 1000L else 3000L)
                         if (activeCallId != id) return@launch
                         if (api.currentSurl != null &&
                             !iceReady &&
@@ -1072,6 +1201,12 @@ class CallEngine
                         }
                         webRtc.collectStats { stats ->
                             if (activeCallId == id && _uiState.value.phase is CallPhase.Connected) {
+                                Log.d(
+                                    TAG,
+                                    "Audio RTP in=${stats.audioPackets} out=${stats.sentAudioPackets} muted=${_uiState.value.isMuted}",
+                                )
+                                val pendingProbe = probe
+
                                 val stalled =
                                     health.stalled(
                                         SystemClock.elapsedRealtime(),
@@ -1087,7 +1222,12 @@ class CallEngine
                                         syncRemoteVideoSubscriptions()
                                     }
                                 }
-                                _uiState.update { it.copy(callStats = stats) }
+                                _uiState.update { if (activeCallId == id) it.copy(callStats = stats) else it }
+                                if (pendingProbe != null) {
+                                    scope.launch {
+                                        if (probe === pendingProbe) verifyRecovery(id, stats)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1202,6 +1342,12 @@ class CallEngine
 
         @Synchronized private fun finishCall(reason: String) {
             if (activeCallId == null && _uiState.value.phase is CallPhase.Ended && clearEndedJob?.isActive == true) return
+            meetingJoinId = null
+            joinDeadline?.cancel()
+            joinDeadline = null
+            mediaNetwork = null
+            retryMeeting = null
+            probe = null
             muteState.reset()
             keepAliveJob?.cancel()
             keepAliveJob = null
@@ -1271,3 +1417,9 @@ class CallEngine
             const val TAG = "CallEngine"
         }
     }
+
+internal fun isMeetingHandoff(
+    codes: Map<String, Int>,
+    meeting: Boolean,
+    outgoing: Boolean,
+): Boolean = meeting && outgoing && codes["code"] == 409 && codes["subCode"] == 5704
