@@ -1,5 +1,6 @@
 package com.squads.app.data
 
+import android.os.SystemClock
 import android.util.Log
 import com.squads.app.auth.AuthManager
 import kotlinx.coroutines.CancellationException
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,6 +110,7 @@ class TrouterClient
         @Volatile
         private var backgroundMode = false
 
+        @Volatile private var lastInboundMs = 0L
         private var reconnectJob: Job? = null
         private var heartbeatJob: Job? = null
         private var registrarRenewalJob: Job? = null
@@ -119,6 +122,8 @@ class TrouterClient
         private val wsClient: OkHttpClient by lazy {
             OkHttpClient
                 .Builder()
+                // OkHttp checks WebSocket pong independently of Socket.IO application traffic.
+                .pingInterval(45, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .build()
         }
@@ -129,6 +134,37 @@ class TrouterClient
             reconnectUrl = null
             backoffMs = 1000L
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val owner = requireNotNull(scope)
+            val routes = networkMonitor.validatedRoute
+            val initialRoute = routes.value
+            owner.launch {
+                var previous = initialRoute
+                var observedRoute = initialRoute != null
+                routes.collectLatest { route ->
+                    val old = previous
+                    previous = route
+                    if (route == null || route == old) return@collectLatest
+                    delay(750L)
+                    synchronized(this@TrouterClient) {
+                        if (scope !== owner || routes.value != route) return@synchronized
+                        // First validation can race with a healthy initial handshake.
+                        if (old == null && initialRoute == null && ws != null && !observedRoute) {
+                            observedRoute = true
+                            return@synchronized
+                        }
+                        observedRoute = true
+                        reconnectJob?.cancel()
+                        reconnectJob = null
+                        val stale = ws
+                        handleDisconnect(shouldReconnect = false)
+                        stale?.cancel()
+                        reconnectUrl = null
+                        backoffMs = 1000L
+                        Log.d(TAG, "Validated default route changed; reconnecting")
+                        connect()
+                    }
+                }
+            }
             connect()
         }
 
@@ -231,6 +267,7 @@ class TrouterClient
             ): Unit =
                 synchronized(this@TrouterClient) {
                     if (ws !== webSocket) return@synchronized
+                    lastInboundMs = SystemClock.elapsedRealtime()
                     when {
                         // Server connected → authenticate
                         text.startsWith("1::") -> authenticate(webSocket)
@@ -401,10 +438,15 @@ class TrouterClient
             heartbeatJob =
                 scope?.launch {
                     while (true) {
-                        delay(if (backgroundMode) 45_000L else 25_000L)
+                        delay(heartbeatDelay(backgroundMode, SystemClock.elapsedRealtime() - lastInboundMs))
+                        if (ws !== webSocket) return@launch
                         try {
-                            webSocket.send("2::")
+                            if (!webSocket.send("2::")) {
+                                dropAndReconnect(webSocket)
+                                return@launch
+                            }
                         } catch (_: Exception) {
+                            dropAndReconnect(webSocket)
                             break
                         }
                     }
