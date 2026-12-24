@@ -375,7 +375,7 @@ class CallEngine
                 if (activeCallId != callId) return
                 Log.e(TAG, "Outgoing call failed", e)
                 _errors.trySend("Call failed. Please try again.")
-                finishCall("Call failed")
+                finishCall("Call failed", callId)
             }
         }
 
@@ -490,7 +490,7 @@ class CallEngine
                 if (activeCallId != callId) return
                 Log.e(TAG, "Join meeting failed", e)
                 _errors.trySend("Could not join meeting. Please try again.")
-                finishCall("Could not join meeting")
+                finishCall("Could not join meeting", callId)
             }
         }
 
@@ -570,7 +570,7 @@ class CallEngine
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Attach incoming call failed", e)
-                if (activeCallId == notif.callId) finishCall("Could not attach call")
+                if (activeCallId == notif.callId) finishCall("Could not attach call", notif.callId)
             }
         }
 
@@ -648,7 +648,7 @@ class CallEngine
                     if (activeCallId != incomingId) return@launch
                     Log.e(TAG, "Accept incoming failed", e)
                     _errors.trySend("Failed to answer. Please try again.")
-                    finishCall("Could not answer")
+                    finishCall("Could not answer", incomingId)
                 }
             }
         }
@@ -713,7 +713,7 @@ class CallEngine
                         CallForegroundService.updateOngoing(context, activeTitle, "Ringing…")
                     }
                 }
-                is CallCallbackEvent.Acceptance -> handleAcceptance(event)
+                is CallCallbackEvent.Acceptance -> handleAcceptance(callId, event)
                 is CallCallbackEvent.MediaAnswer -> {
                     val prepared = activePreparedOffer ?: return
                     event.links["callLeg"]?.let { activeCallLegUrl = it }
@@ -737,23 +737,28 @@ class CallEngine
                 }
                 is CallCallbackEvent.CallEnded -> {
                     val reason = if (event.phrase.isNotBlank()) event.phrase else "Call ended"
-                    finishCall(reason)
+                    finishCall(reason, callId)
                 }
                 CallCallbackEvent.ConversationEnd -> {
                     val codes = TrouterCallEventParser.endCodes(json)
                     Log.i(TAG, "ConversationEnd outgoing=${_uiState.value.phase is CallPhase.Outgoing} codes=$codes")
-                    if (deferSubscriptionEnd(callId, codes)) return
-                    if (_uiState.value.phase is CallPhase.Outgoing) {
-                        _errors.trySend("Teams ended the connection before you could join. Please try again.")
+                    synchronized(this) {
+                        if (deferSubscriptionEnd(callId, codes)) return
+                        if (_uiState.value.phase is CallPhase.Outgoing) {
+                            _errors.trySend("Teams ended the connection before you could join. Please try again.")
+                        }
+                        finishCall("Meeting ended", callId)
                     }
-                    finishCall("Meeting ended")
                 }
                 is CallCallbackEvent.Other -> Unit
             }
         }
 
-        private suspend fun handleAcceptance(acc: CallCallbackEvent.Acceptance) {
-            val id = activeCallId ?: return
+        private suspend fun handleAcceptance(
+            id: String,
+            acc: CallCallbackEvent.Acceptance,
+        ) {
+            if (activeCallId != id) return
             activeMediaLinks.putAll(acc.links)
             acc.links["callLeg"]?.let { activeCallLegUrl = it }
             val prepared = activePreparedOffer
@@ -767,7 +772,9 @@ class CallEngine
 
             try {
                 if (prepared != null) {
-                    streamIdsByMid = webRtc.applyRemoteAnswer(acc.sdp, prepared)
+                    val ids = webRtc.applyRemoteAnswer(acc.sdp, prepared)
+                    if (activeCallId != id) return
+                    streamIdsByMid = ids
                 }
                 if (callbacks != null) {
                     acc.links["acknowledgement"]?.let { ackUrl ->
@@ -798,6 +805,7 @@ class CallEngine
                 if (conv != null && from != null) {
                     runCatching { signaling.updateMuted(conv, from, _uiState.value.isMuted, activeChainId) }
                 }
+                if (activeCallId != id) return
                 syncRemoteVideoSubscriptions()
 
                 if (activeIsEcho && !echoBotAdded) {
@@ -821,7 +829,7 @@ class CallEngine
                 if (activeCallId != id) return
                 Log.e(TAG, "Failed to apply call acceptance", e)
                 _errors.trySend("Media setup failed. Please try again.")
-                finishCall("Media error")
+                finishCall("Media error", id)
             }
         }
 
@@ -1009,7 +1017,7 @@ class CallEngine
             if (address == null) {
                 Log.w(TAG, "Trouter registration timed out before call setup")
                 _errors.trySend("Could not connect to Teams. Check your network and try again.")
-                finishCall("Connection timed out")
+                finishCall("Connection timed out", id)
                 return null
             }
             if (original is CallPhase.Outgoing) {
@@ -1166,7 +1174,7 @@ class CallEngine
             Log.i(TAG, "Rejoining meeting after media stall")
             val conversation = activeConversation
             val participant = activeLocalParticipant
-            finishCall("Reconnecting")
+            finishCall("Reconnecting", activeCallId ?: return)
             scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 joinTeamsMeeting(meeting, title) {
                     // Teams reuses our endpoint across subscriptions. Finish both old requests first.
@@ -1337,10 +1345,15 @@ class CallEngine
             _uiState.update { it.copy(phase = CallPhase.Ended(activeTitle, reason)) }
             activeCallId = null
             webRtc.setMicMuted(true)
-            scope.launch { finishCall(reason) }
+            scope.launch { finishCall(reason, null) }
         }
 
-        @Synchronized private fun finishCall(reason: String) {
+        @Synchronized private fun finishCall(
+            reason: String,
+            expectedId: String?,
+        ) {
+            // Check ownership under the same lock as teardown. A local hangup already cleared the id.
+            if (activeCallId != expectedId) return
             if (activeCallId == null && _uiState.value.phase is CallPhase.Ended && clearEndedJob?.isActive == true) return
             meetingJoinId = null
             joinDeadline?.cancel()
