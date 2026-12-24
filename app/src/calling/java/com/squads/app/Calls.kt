@@ -87,7 +87,9 @@ class TeamsCallHost
         override val currentSurl get() = socket.currentSurl
         override val isDemoMode get() = auth.isDemoMode
 
-        override fun start() = socket.start()
+        override fun connectForCall() = socket.connectForCall()
+
+        override val registered = socket.isConnected
 
         override suspend fun getMe() = api.getMe().let { CallUser(it.id, it.displayName) }
 

@@ -168,6 +168,21 @@ class TrouterClient
             connect()
         }
 
+        // A user-initiated call should not wait behind a background DNS retry.
+        @Synchronized
+        internal fun connectForCall() {
+            if (scope == null) {
+                start()
+                return
+            }
+            if (ws != null || isDemoMode) return
+            reconnectJob?.cancel()
+            reconnectJob = null
+            reconnectUrl = null
+            backoffMs = 1000L
+            connect()
+        }
+
         @Synchronized
         fun stop() {
             heartbeatJob?.cancel()

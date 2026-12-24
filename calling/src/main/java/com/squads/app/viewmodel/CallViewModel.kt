@@ -5,7 +5,6 @@ import com.squads.app.calling.CallEngine
 import com.squads.app.calling.CallUiState
 import com.squads.app.calling.media.AudioRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 
@@ -19,7 +18,7 @@ class CallViewModel
         val localVideoTrack = callEngine.localVideoTrack
         val remoteVideoStreams = callEngine.remoteVideoStreams
         val eglContext get() = callEngine.eglContext
-        val errors: SharedFlow<String> = callEngine.errors
+        val errors = callEngine.errors
 
         fun startEchoTestCall() = callEngine.startEchoTestCall()
 

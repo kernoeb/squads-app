@@ -26,7 +26,9 @@ interface CallHost {
     val currentEpid: String
     val events: Flow<CallEvent>
 
-    fun start()
+    val registered: Flow<Boolean>
+
+    fun connectForCall()
 
     suspend fun getMe(): CallUser
 

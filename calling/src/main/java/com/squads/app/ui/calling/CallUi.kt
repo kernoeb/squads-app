@@ -135,6 +135,18 @@ fun rememberCameraPermissionRunner(): (action: () -> Unit) -> Unit = rememberPer
  */
 @Composable
 fun CallOverlayHost(callViewModel: CallViewModel) {
+    var failure by androidx.compose.runtime.saveable
+        .rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(callViewModel) {
+        callViewModel.errors.collect { error -> failure = error }
+    }
+    failure?.let { message ->
+        AlertDialog(
+            onDismissRequest = { failure = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { failure = null }) { Text("OK") } },
+        )
+    }
     val state by callViewModel.uiState.collectAsState()
     val localVideoTrack by callViewModel.localVideoTrack.collectAsState()
     val remoteVideoStreams by callViewModel.remoteVideoStreams.collectAsState()

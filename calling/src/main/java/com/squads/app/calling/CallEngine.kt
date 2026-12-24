@@ -30,11 +30,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,8 +113,8 @@ class CallEngine
         val remoteVideoStreams = webRtc.remoteVideos
         val eglContext get() = webRtc.sharedEglContext
 
-        private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
-        val errors: SharedFlow<String> = _errors
+        private val _errors = Channel<String>(Channel.BUFFERED)
+        val errors = _errors.receiveAsFlow()
 
         // Active call session state
         @Volatile private var activeCallId: String? = null
@@ -298,7 +299,7 @@ class CallEngine
             CallForegroundService.updateOngoing(context, title, "Connecting…")
 
             try {
-                val surl = ensureTrouterSurl()
+                val surl = ensureTrouterSurl(callId) ?: return
                 val me = api.getMe()
                 val localParticipant =
                     LocalParticipant(
@@ -361,7 +362,7 @@ class CallEngine
             } catch (e: Exception) {
                 if (activeCallId != callId) return
                 Log.e(TAG, "Outgoing call failed", e)
-                _errors.tryEmit("Call failed: ${e.message ?: "unknown error"}")
+                _errors.trySend("Call failed. Please try again.")
                 finishCall("Call failed")
             }
         }
@@ -396,7 +397,7 @@ class CallEngine
             CallForegroundService.updateOngoing(context, title, "Joining meeting…")
 
             try {
-                val surl = ensureTrouterSurl()
+                val surl = ensureTrouterSurl(callId) ?: return
                 val me = api.getMe()
                 val localParticipant =
                     LocalParticipant(
@@ -460,7 +461,7 @@ class CallEngine
             } catch (e: Exception) {
                 if (activeCallId != callId) return
                 Log.e(TAG, "Join meeting failed", e)
-                _errors.tryEmit("Could not join meeting: ${e.message ?: "error"}")
+                _errors.trySend("Could not join meeting. Please try again.")
                 finishCall("Could not join meeting")
             }
         }
@@ -503,7 +504,7 @@ class CallEngine
                 )
 
             try {
-                val surl = ensureTrouterSurl()
+                val surl = ensureTrouterSurl(notif.callId) ?: return
                 val me = api.getMe()
                 val localParticipant =
                     LocalParticipant(
@@ -550,7 +551,7 @@ class CallEngine
 
         @Synchronized fun acceptIncoming() {
             if (!hasMicPermission()) {
-                _errors.tryEmit("Open Squads and allow microphone access to answer")
+                _errors.trySend("Open Squads and allow microphone access to answer")
                 return
             }
             val phase = _uiState.value.phase
@@ -560,7 +561,7 @@ class CallEngine
             val localParticipant = activeLocalParticipant
             val callbacks = activeCallbacks
             if (offerSdp == null || acceptanceUrl == null || localParticipant == null || callbacks == null) {
-                _errors.tryEmit("Incoming call is still attaching, please retry")
+                _errors.trySend("Incoming call is still attaching, please retry")
                 return
             }
 
@@ -618,7 +619,7 @@ class CallEngine
                 } catch (e: Exception) {
                     if (activeCallId != incomingId) return@launch
                     Log.e(TAG, "Accept incoming failed", e)
-                    _errors.tryEmit("Failed to answer: ${e.message ?: "error"}")
+                    _errors.trySend("Failed to answer. Please try again.")
                     finishCall("Could not answer")
                 }
             }
@@ -760,7 +761,7 @@ class CallEngine
             } catch (e: Exception) {
                 if (activeCallId != id) return
                 Log.e(TAG, "Failed to apply call acceptance", e)
-                _errors.tryEmit("Media setup failed: ${e.message ?: "error"}")
+                _errors.trySend("Media setup failed. Please try again.")
                 finishCall("Media error")
             }
         }
@@ -828,7 +829,7 @@ class CallEngine
                     if (turningOn) {
                         val started = webRtc.startCamera(frontFacing = _uiState.value.isFrontCamera)
                         if (!started) {
-                            _errors.tryEmit("Could not start camera")
+                            _errors.trySend("Could not start camera")
                             return@launch
                         }
                         if (audioRoutes.activeRoute.value == AudioRoute.EARPIECE) {
@@ -872,7 +873,7 @@ class CallEngine
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "toggleCamera failed", e)
-                    _errors.tryEmit("Camera error: ${e.message ?: "unknown error"}")
+                    _errors.trySend("Camera error. Please try again.")
                 }
             }
         }
@@ -925,14 +926,37 @@ class CallEngine
 
         // ─── Helpers ─────────────────────────────────────────────────
 
-        private suspend fun ensureTrouterSurl(): String {
+        private suspend fun ensureTrouterSurl(id: String): String? {
+            if (activeCallId != id) return null
             api.currentSurl?.let { return it }
-            api.start()
-            repeat(50) {
-                api.currentSurl?.let { return it }
-                delay(100)
+            val original = _uiState.value.phase
+            if (original is CallPhase.Outgoing) {
+                _uiState.update { state ->
+                    if (state.phase == original) state.copy(phase = original.copy(status = "Reconnecting to Teams…")) else state
+                }
             }
-            throw IllegalStateException("Trouter realtime connection is not ready yet")
+            Log.i(TAG, "Waiting for Trouter registration")
+            api.connectForCall()
+            val address =
+                awaitRegistration(
+                    api.registered,
+                    { api.currentSurl },
+                    uiState.map {
+                        activeCallId == id &&
+                            it.phase !is CallPhase.Ended
+                    },
+                )
+            if (activeCallId != id) return null
+            if (address == null) {
+                Log.w(TAG, "Trouter registration timed out before call setup")
+                _errors.trySend("Could not connect to Teams. Check your network and try again.")
+                finishCall("Connection timed out")
+                return null
+            }
+            if (original is CallPhase.Outgoing) {
+                _uiState.update { state -> if (state.phase is CallPhase.Outgoing) state.copy(phase = original) else state }
+            }
+            return address
         }
 
         private fun startKeepAlive(intervalSeconds: Long) {
@@ -965,7 +989,7 @@ class CallEngine
             val prior = activePreparedOffer
             val from = activeLocalParticipant
             if (url == null || prior == null || from == null || activeIsEcho) {
-                _errors.tryEmit("Connection lost. Rejoin if media does not resume.")
+                _errors.trySend("Connection lost. Rejoin if media does not resume.")
                 return
             }
             val previousCallbacks = activeCallbacks
@@ -1014,7 +1038,7 @@ class CallEngine
                                 }
                             }
                             Log.w(TAG, "ICE restart unavailable: ${e.javaClass.simpleName}")
-                            if (!iceReady) _errors.tryEmit("Media reconnect failed. Please rejoin the call.")
+                            if (!iceReady) _errors.trySend("Media reconnect failed. Please rejoin the call.")
                         }
                     } finally {
                         if (restartAnswer === pending) restartAnswer = null
