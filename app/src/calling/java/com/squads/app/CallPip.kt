@@ -3,6 +3,7 @@ package com.squads.app
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -31,7 +32,11 @@ internal fun rememberCallPip(model: CallViewModel): Boolean {
             !state.isMinimized &&
             (state.isCameraOn || streams.any { it.mid in state.subscribedRemoteMids })
     DisposableEffect(activity) {
-        val listener = Consumer<PictureInPictureModeChangedInfo> { pip = it.isInPictureInPictureMode }
+        val listener =
+            Consumer<PictureInPictureModeChangedInfo> {
+                pip = it.isInPictureInPictureMode
+                Log.d("CallPip", "PiP active=$pip")
+            }
         activity.addOnPictureInPictureModeChangedListener(listener)
         onDispose { activity.removeOnPictureInPictureModeChangedListener(listener) }
     }

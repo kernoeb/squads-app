@@ -3,6 +3,7 @@ package com.squads.app.ui.calling
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -51,6 +52,13 @@ fun VideoRendererView(
             }
         }
 
+    // Compose disposes effects in reverse order: detach the sink before releasing EGL.
+    DisposableEffect(renderer) {
+        onDispose {
+            runCatching { renderer.release() }
+        }
+    }
+
     DisposableEffect(renderer, track, mirror, scalingType) {
         renderer.setMirror(mirror)
         renderer.setScalingType(scalingType)
@@ -60,14 +68,11 @@ fun VideoRendererView(
         }
     }
 
-    DisposableEffect(renderer) {
-        onDispose {
-            runCatching { renderer.release() }
-        }
+    // AndroidView runs its factory only once. Replace the mounted view with its renderer.
+    key(renderer) {
+        AndroidView(
+            factory = { renderer },
+            modifier = modifier,
+        )
     }
-
-    AndroidView(
-        factory = { renderer },
-        modifier = modifier,
-    )
 }

@@ -137,11 +137,12 @@ class WebRtcCallManager
         private val _remoteVideos = MutableStateFlow<List<RemoteVideoStream>>(emptyList())
         val remoteVideos: StateFlow<List<RemoteVideoStream>> = _remoteVideos
 
-        val sharedEglContext: EglBase.Context
-            get() {
-                ensureFactory()
-                return eglBase!!.eglBaseContext
-            }
+        // WebRTC may wrap the same native EGL context in a new object on every read.
+        // Keep one identity for the lifetime of the shared factory and its renderers.
+        val sharedEglContext: EglBase.Context by lazy {
+            ensureFactory()
+            requireNotNull(eglBase).eglBaseContext
+        }
 
         @Synchronized
         private fun ensureFactory(): PeerConnectionFactory {
