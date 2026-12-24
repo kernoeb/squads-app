@@ -322,7 +322,11 @@ private fun EventDetailSheet(
 
         DetailRow(painterResource(R.drawable.ic_clock), "${event.startTime.toTimeString()} - ${event.endTime.toTimeString()}")
         if (event.location != null) DetailRow(painterResource(R.drawable.ic_map_pin), event.location)
-        if (event.isOnlineMeeting) DetailRow(painterResource(R.drawable.ic_video), "Join online meeting")
+        if (event.isOnlineMeeting &&
+            !com.squads.app.JoinMeeting(event.meetingUrl, event.subject)
+        ) {
+            DetailRow(painterResource(R.drawable.ic_video), "Join online meeting")
+        }
 
         // Graph refuses an answer to your own events. One without guests can come back as "none".
         val isOwnEvent = event.responseStatus == "organizer" || (event.responseStatus == "none" && event.attendees.isEmpty())

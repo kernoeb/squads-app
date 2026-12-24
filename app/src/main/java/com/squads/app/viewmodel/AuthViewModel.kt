@@ -41,6 +41,7 @@ class AuthViewModel
         private val database: SquadsDatabase,
         private val networkMonitor: NetworkMonitor,
         private val calendarSync: CalendarSyncScheduler,
+        private val calls: com.squads.app.CallLifecycle,
         private val trouterClient: TrouterClient,
         private val chatNotifier: ChatNotifier,
         private val pushSettings: PushSettings,
@@ -98,6 +99,7 @@ class AuthViewModel
                         _tenants.value = emptyList()
                         TrouterPushService.stop(appContext)
                         chatNotifier.cancelAll()
+                        calls.teardownOnLogout()
                         clearStoredData()
                     } else if (authenticated) {
                         loadTenants()
@@ -191,6 +193,7 @@ class AuthViewModel
             userId: String?,
         ) {
             // Cancel in-flight ViewModel polls and Trouter before wiping Room/caches.
+            calls.teardownOnLogout()
             authManager.notifyTenantSwitchStarting()
             yield()
             trouterClient.stop()
@@ -219,6 +222,7 @@ class AuthViewModel
                     // End the session first: polling stops, so it cannot write chats after the wipe.
                     TrouterPushService.stop(appContext)
                     chatNotifier.cancelAll()
+                    calls.teardownOnLogout()
                     apiClient.clearAll()
                     authManager.logout()
                     clearStoredData()

@@ -1,0 +1,819 @@
+package com.squads.app.calling.media
+
+import android.content.Context
+import android.util.Log
+import com.squads.app.calling.signaling.NgcSdpTranslator
+import com.squads.app.calling.signaling.RelayGrant
+import com.squads.app.calling.signaling.RemoteOffer
+import com.squads.app.calling.signaling.SignaledOffer
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
+import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
+import org.webrtc.RtpTransceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class PreparedOffer(
+    val browserOfferSdp: String,
+    val signaledOffer: SignaledOffer,
+    val teamsSdp: String,
+    val cameraMid: String? = null,
+    val receiveMids: List<String> = emptyList(),
+    val shareMid: String? = null,
+)
+
+data class RemoteVideoStream(
+    val mid: String,
+    val track: VideoTrack,
+    val isScreenShare: Boolean,
+)
+
+enum class CallQuality {
+    UNKNOWN,
+    GOOD,
+    FAIR,
+    POOR,
+}
+
+data class CallStats(
+    val quality: CallQuality = CallQuality.UNKNOWN,
+    val rttMs: Int? = null,
+    val packetLossPct: Int? = null,
+    val videoCodec: String? = null,
+    val videoWidth: Int? = null,
+    val videoHeight: Int? = null,
+    val videoFps: Int? = null,
+)
+
+@Singleton
+class WebRtcCallManager
+    @Inject
+    constructor(
+        @param:ApplicationContext private val context: Context,
+    ) {
+        private val initialized = AtomicBoolean(false)
+        private var eglBase: EglBase? = null
+        private var factory: PeerConnectionFactory? = null
+
+        private var peerConnection: PeerConnection? = null
+        private var audioSource: AudioSource? = null
+        private var localAudioTrack: AudioTrack? = null
+
+        // Video capture & transceivers (never cache RtpTransceiver/RtpSender across pc.transceivers calls)
+        private var cameraSenderId: String? = null
+        private var cameraMid: String? = null
+        private var shareMid: String? = null
+        private var receiveMids: List<String> = emptyList()
+        private var videoSource: VideoSource? = null
+        private var localVideoTrack: VideoTrack? = null
+        private var cameraCapturer: CameraVideoCapturer? = null
+        private var surfaceTextureHelper: SurfaceTextureHelper? = null
+        private var isFrontCamera = true
+        private var cameraPaused = false
+        private var prevInboundPackets = 0L
+        private var prevInboundLost = 0L
+
+        private val gatheredCandidates = CopyOnWriteArrayList<String>()
+        private var iceGatheringDone = CompletableDeferred<Unit>()
+        private var relayCandidateFound = CompletableDeferred<Unit>()
+
+        private val _localVideo = MutableStateFlow<VideoTrack?>(null)
+        val localVideo: StateFlow<VideoTrack?> = _localVideo
+
+        private val _remoteVideos = MutableStateFlow<List<RemoteVideoStream>>(emptyList())
+        val remoteVideos: StateFlow<List<RemoteVideoStream>> = _remoteVideos
+
+        val sharedEglContext: EglBase.Context
+            get() {
+                ensureFactory()
+                return eglBase!!.eglBaseContext
+            }
+
+        @Synchronized
+        private fun ensureFactory(): PeerConnectionFactory {
+            factory?.let { return it }
+            if (initialized.compareAndSet(false, true)) {
+                PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions
+                        .builder(context)
+                        .setEnableInternalTracer(false)
+                        .createInitializationOptions(),
+                )
+            }
+            val egl = EglBase.create()
+            eglBase = egl
+            val adm =
+                JavaAudioDeviceModule
+                    .builder(context)
+                    .setUseHardwareAcousticEchoCanceler(true)
+                    .setUseHardwareNoiseSuppressor(true)
+                    .createAudioDeviceModule()
+            val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
+            val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
+            val created =
+                PeerConnectionFactory
+                    .builder()
+                    .setAudioDeviceModule(adm)
+                    .setVideoEncoderFactory(encoderFactory)
+                    .setVideoDecoderFactory(decoderFactory)
+                    .createPeerConnectionFactory()
+            adm.release()
+            factory = created
+            return created
+        }
+
+        suspend fun openSession(
+            relayGrant: RelayGrant,
+            includeVideoLines: Boolean,
+            onIceStateChange: (PeerConnection.IceConnectionState) -> Unit,
+        ) = withContext(Dispatchers.Default) {
+            closeSession()
+            val pcf = ensureFactory()
+            gatheredCandidates.clear()
+            iceGatheringDone = CompletableDeferred()
+            relayCandidateFound = CompletableDeferred()
+
+            val config =
+                PeerConnection.RTCConfiguration(relayGrant.toIceServers()).apply {
+                    sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                    bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                    rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+                    continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+                }
+
+            val observer =
+                object : PeerConnection.Observer {
+                    override fun onIceCandidate(candidate: IceCandidate?) {
+                        val sdp = candidate?.sdp ?: return
+                        gatheredCandidates += sdp
+                        val lower = sdp.lowercase()
+                        if (" udp " in lower && " typ relay" in lower) {
+                            relayCandidateFound.complete(Unit)
+                        }
+                    }
+
+                    override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+                        if (state == PeerConnection.IceGatheringState.COMPLETE) {
+                            iceGatheringDone.complete(Unit)
+                        }
+                    }
+
+                    override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                        Log.d(TAG, "ICE state: $state")
+                        if (state != null) onIceStateChange(state)
+                    }
+
+                    override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
+
+                    override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+
+                    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit
+
+                    override fun onAddStream(stream: MediaStream?) = Unit
+
+                    override fun onRemoveStream(stream: MediaStream?) = Unit
+
+                    override fun onDataChannel(channel: DataChannel?) = Unit
+
+                    override fun onRenegotiationNeeded() = Unit
+
+                    override fun onAddTrack(
+                        receiver: RtpReceiver?,
+                        mediaStreams: Array<out MediaStream>?,
+                    ) {
+                        Log.d(TAG, "Remote track added: ${receiver?.track()?.kind()}")
+                    }
+
+                    override fun onTrack(transceiver: RtpTransceiver?) {
+                        val track = transceiver?.receiver?.track() ?: return
+                        val mid = transceiver.mid ?: return
+                        Log.d(TAG, "Remote transceiver track: kind=${track.kind()} mid=$mid")
+                        if (track is VideoTrack) {
+                            val isShare = (mid == shareMid)
+                            val updated =
+                                _remoteVideos.value.filterNot { it.mid == mid } +
+                                    RemoteVideoStream(mid = mid, track = track, isScreenShare = isShare)
+                            _remoteVideos.value = updated
+                        }
+                    }
+                }
+
+            val pc =
+                pcf.createPeerConnection(config, observer)
+                    ?: throw IllegalStateException("Failed to create WebRTC PeerConnection")
+            peerConnection = pc
+
+            // Mid 0: Main Audio
+            val audioConstraints =
+                MediaConstraints().apply {
+                    mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+                    mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+                    mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+                }
+            val src = pcf.createAudioSource(audioConstraints)
+            val track = pcf.createAudioTrack("squads-audio-0", src).apply { setEnabled(true) }
+            audioSource = src
+            localAudioTrack = track
+            pc.addTrack(track, listOf("squads-stream"))
+
+            if (includeVideoLines) {
+                // Mid 1: Camera (sendrecv)
+                val camTx =
+                    pc.addTransceiver(
+                        MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                        RtpTransceiver.RtpTransceiverInit(
+                            RtpTransceiver.RtpTransceiverDirection.SEND_RECV,
+                            listOf("camera"),
+                        ),
+                    )
+                cameraSenderId = runCatching { camTx?.sender?.id() }.getOrNull()
+                // Mids 2..5: Remote video receive slots (recvonly)
+                repeat(REMOTE_VIDEO_SLOTS) {
+                    pc.addTransceiver(
+                        MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                        RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+                    )
+                }
+                // Mid 6: Remote screen share (VBSS applicationsharing-video, recvonly)
+                pc.addTransceiver(
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                    RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+                )
+            }
+        }
+
+        suspend fun createLocalOffer(
+            waitForCandidates: Boolean,
+            includeVideoLines: Boolean = false,
+        ): PreparedOffer =
+            withContext(Dispatchers.Default) {
+                val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
+                val constraints =
+                    MediaConstraints().apply {
+                        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+                        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", includeVideoLines.toString()))
+                    }
+                val rawOffer = pc.awaitCreateOffer(constraints)
+                val normalizedSdp = NgcSdpTranslator.withTeamsRedPayload(rawOffer.description)
+                pc.awaitSetLocalDescription(SessionDescription(SessionDescription.Type.OFFER, normalizedSdp))
+
+                // Identify video mids assigned by Unified Plan
+                val videoMids =
+                    pc.transceivers
+                        .filter { it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO }
+                        .mapNotNull { it.mid }
+                val camMid = if (includeVideoLines) videoMids.firstOrNull() else null
+                val shMid = if (includeVideoLines && videoMids.size >= 2) videoMids.last() else null
+                val rxMids =
+                    if (includeVideoLines && videoMids.size > 2) {
+                        videoMids.subList(1, videoMids.size - 1)
+                    } else {
+                        emptyList()
+                    }
+                cameraMid = camMid
+                shareMid = shMid
+                receiveMids = rxMids
+
+                if (waitForCandidates) {
+                    waitForRelayOrGathering()
+                }
+                val screenSet = setOfNotNull(shMid)
+                val signaled = NgcSdpTranslator.toTeamsOffer(normalizedSdp, screenShareMids = screenSet)
+                val finalTeamsSdp =
+                    if (gatheredCandidates.isNotEmpty()) {
+                        NgcSdpTranslator.withCandidates(signaled.sdp, gatheredCandidates.toList(), isOffer = true)
+                    } else {
+                        signaled.sdp
+                    }
+                PreparedOffer(
+                    browserOfferSdp = normalizedSdp,
+                    signaledOffer = signaled,
+                    teamsSdp = finalTeamsSdp,
+                    cameraMid = camMid,
+                    receiveMids = rxMids,
+                    shareMid = shMid,
+                )
+            }
+
+        suspend fun applyRemoteAnswer(
+            teamsAnswerSdp: String,
+            preparedOffer: PreparedOffer,
+        ): Map<String, Long> =
+            withContext(Dispatchers.Default) {
+                val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
+                val browserAnswer =
+                    NgcSdpTranslator.toBrowserAnswer(
+                        teamsSdp = teamsAnswerSdp,
+                        offer = preparedOffer.signaledOffer,
+                        browserOfferSdp = preparedOffer.browserOfferSdp,
+                    )
+                pc.awaitSetRemoteDescription(SessionDescription(SessionDescription.Type.ANSWER, browserAnswer))
+                NgcSdpTranslator.extractStreamIds(teamsAnswerSdp, preparedOffer.signaledOffer)
+            }
+
+        suspend fun acceptRemoteOffer(teamsOfferSdp: String): String =
+            withContext(Dispatchers.Default) {
+                val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
+                val remote: RemoteOffer = NgcSdpTranslator.fromTeamsOffer(teamsOfferSdp)
+                val remoteShareMid =
+                    remote.lines
+                        .firstOrNull { it.role == com.squads.app.calling.signaling.LineRole.SCREEN_SHARE }
+                        ?.browserMids
+                        ?.lastOrNull()
+                if (remoteShareMid != null) shareMid = remoteShareMid
+
+                pc.awaitSetRemoteDescription(SessionDescription(SessionDescription.Type.OFFER, remote.browserSdp))
+
+                // Record camera sender ID if remote offered video
+                if (cameraSenderId == null) {
+                    cameraSenderId =
+                        pc.transceivers
+                            .firstOrNull {
+                                it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO && it.mid != shareMid
+                            }?.let { tx -> runCatching { tx.sender?.id() }.getOrNull() }
+                }
+
+                val constraints =
+                    MediaConstraints().apply {
+                        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+                        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+                    }
+                val rawAnswer = pc.awaitCreateAnswer(constraints)
+                val normalizedAnswer = NgcSdpTranslator.withTeamsRedPayload(rawAnswer.description)
+                pc.awaitSetLocalDescription(SessionDescription(SessionDescription.Type.ANSWER, normalizedAnswer))
+
+                waitForRelayOrGathering()
+                val signaled = NgcSdpTranslator.toTeamsAnswer(normalizedAnswer, remote)
+                if (gatheredCandidates.isNotEmpty()) {
+                    NgcSdpTranslator.withCandidates(signaled.sdp, gatheredCandidates.toList(), isOffer = false)
+                } else {
+                    signaled.sdp
+                }
+            }
+
+        // ─── Camera2 control ─────────────────────────────────────────
+
+        private fun findCameraSender(pc: PeerConnection?): RtpSender? {
+            if (pc == null) return null
+            val senders =
+                try {
+                    pc.senders
+                } catch (e: Exception) {
+                    Log.w(TAG, "pc.senders failed: ${e.message}")
+                    return null
+                }
+            return senders.firstOrNull { s ->
+                cameraSenderId != null && runCatching { s.id() }.getOrNull() == cameraSenderId
+            } ?: senders.firstOrNull { s ->
+                runCatching { s.streams.contains("camera") || s.track() is VideoTrack }.getOrDefault(false)
+            }
+        }
+
+        suspend fun startCamera(frontFacing: Boolean = true): Boolean =
+            withContext(Dispatchers.Default) {
+                val pcf = factory ?: return@withContext false
+                val egl = eglBase ?: return@withContext false
+                if (localVideoTrack != null) return@withContext true
+
+                var capturer: CameraVideoCapturer? = null
+                var helper: SurfaceTextureHelper? = null
+                var vSource: VideoSource? = null
+                var vTrack: VideoTrack? = null
+                try {
+                    val enumerator = Camera2Enumerator(context)
+                    val deviceNames = enumerator.deviceNames
+                    val targetName =
+                        deviceNames.firstOrNull { name ->
+                            if (frontFacing) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
+                        } ?: deviceNames.firstOrNull()
+                            ?: return@withContext false
+
+                    capturer = enumerator.createCapturer(targetName, null) ?: return@withContext false
+                    helper = SurfaceTextureHelper.create("SquadsCamera", egl.eglBaseContext)
+                    vSource = pcf.createVideoSource(capturer.isScreencast)
+                    capturer.initialize(helper, context, vSource.capturerObserver)
+                    capturer.startCapture(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FPS)
+
+                    vTrack = pcf.createVideoTrack("squads-video-0", vSource).apply { setEnabled(true) }
+                    cameraCapturer = capturer
+                    surfaceTextureHelper = helper
+                    videoSource = vSource
+                    localVideoTrack = vTrack
+                    isFrontCamera = enumerator.isFrontFacing(targetName)
+                    _localVideo.value = vTrack
+
+                    val pc = peerConnection
+                    val sender = findCameraSender(pc)
+                    val attached =
+                        if (sender != null) {
+                            runCatching { sender.setTrack(vTrack, false) }
+                                .onFailure { Log.w(TAG, "sender.setTrack failed, falling back to addTrack: ${it.message}") }
+                                .getOrDefault(false)
+                        } else {
+                            false
+                        }
+                    if (!attached && pc != null) {
+                        val added =
+                            runCatching { pc.addTrack(vTrack, listOf("camera")) }
+                                .onFailure { Log.w(TAG, "pc.addTrack(video) failed: ${it.message}") }
+                                .getOrNull()
+                        if (added != null) {
+                            cameraSenderId = runCatching { added.id() }.getOrNull()
+                            configureCameraSenderParameters(added)
+                        }
+                    } else if (sender != null) {
+                        configureCameraSenderParameters(sender)
+                    }
+                    cameraPaused = false
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "startCamera failed", e)
+                    _localVideo.value = null
+                    runCatching { capturer?.stopCapture() }
+                    runCatching { capturer?.dispose() }
+                    runCatching { vTrack?.dispose() }
+                    runCatching { vSource?.dispose() }
+                    runCatching { helper?.dispose() }
+                    cameraCapturer = null
+                    localVideoTrack = null
+                    videoSource = null
+                    surfaceTextureHelper = null
+                    false
+                }
+            }
+
+        suspend fun stopCamera() =
+            withContext(Dispatchers.Default) {
+                val sender = findCameraSender(peerConnection)
+                if (sender != null) {
+                    runCatching { sender.setTrack(null, false) }
+                        .onFailure { Log.w(TAG, "stopCamera setTrack(null) failed: ${it.message}") }
+                }
+                _localVideo.value = null
+                try {
+                    cameraCapturer?.stopCapture()
+                } catch (_: Exception) {
+                }
+                try {
+                    cameraCapturer?.dispose()
+                } catch (_: Exception) {
+                }
+                cameraCapturer = null
+                try {
+                    localVideoTrack?.dispose()
+                } catch (_: Exception) {
+                }
+                localVideoTrack = null
+                try {
+                    videoSource?.dispose()
+                } catch (_: Exception) {
+                }
+                videoSource = null
+                try {
+                    surfaceTextureHelper?.dispose()
+                } catch (_: Exception) {
+                }
+                surfaceTextureHelper = null
+            }
+
+        fun switchCamera(onSwitched: (isFront: Boolean) -> Unit) {
+            val capturer = cameraCapturer ?: return
+            capturer.switchCamera(
+                object : CameraVideoCapturer.CameraSwitchHandler {
+                    override fun onCameraSwitchDone(isFrontCameraNow: Boolean) {
+                        isFrontCamera = isFrontCameraNow
+                        onSwitched(isFrontCameraNow)
+                    }
+
+                    override fun onCameraSwitchError(error: String?) {
+                        Log.w(TAG, "Camera switch failed: $error")
+                    }
+                },
+            )
+        }
+
+        fun setCameraPaused(paused: Boolean) {
+            val capturer = cameraCapturer ?: return
+            if (cameraPaused == paused) return
+            cameraPaused = paused
+            localVideoTrack?.setEnabled(!paused)
+            if (paused) {
+                runCatching { capturer.stopCapture() }
+                    .onFailure { Log.w(TAG, "Pause camera capture failed: ${it.message}") }
+            } else {
+                runCatching { capturer.startCapture(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FPS) }
+                    .onFailure { Log.w(TAG, "Resume camera capture failed: ${it.message}") }
+            }
+        }
+
+        private fun configureCameraSenderParameters(sender: RtpSender) {
+            runCatching {
+                val params = sender.parameters ?: return
+                params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
+                params.encodings?.forEach { encoding ->
+                    encoding.maxBitrateBps = CAMERA_MAX_BITRATE_BPS
+                    encoding.minBitrateBps = CAMERA_MIN_BITRATE_BPS
+                    encoding.maxFramerate = CAMERA_FPS
+                }
+                sender.parameters = params
+            }.onFailure { Log.w(TAG, "configureCameraSenderParameters failed: ${it.message}") }
+        }
+
+        fun setMicMuted(muted: Boolean) {
+            localAudioTrack?.setEnabled(!muted)
+        }
+
+        fun collectStats(onStats: (CallStats) -> Unit) {
+            val pc = peerConnection ?: return
+            pc.getStats { report ->
+                val stats = report.statsMap.values
+                val activePair =
+                    stats.firstOrNull {
+                        it.type == "candidate-pair" &&
+                            (it.members["nominated"] == true || it.members["state"] == "succeeded") &&
+                            it.members["currentRoundTripTime"] != null
+                    }
+                val rttMs =
+                    (activePair?.members?.get("currentRoundTripTime") as? Number)
+                        ?.toDouble()
+                        ?.times(1000.0)
+                        ?.toInt()
+
+                var totalReceived = 0L
+                var totalLost = 0L
+                var videoWidth: Int? = null
+                var videoHeight: Int? = null
+                var videoFps: Int? = null
+                var videoCodecId: String? = null
+
+                for (s in stats) {
+                    if (s.type != "inbound-rtp") continue
+                    val kind = s.members["kind"]?.toString() ?: s.members["mediaType"]?.toString()
+                    val recv = (s.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                    val lost = (s.members["packetsLost"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                    totalReceived += recv
+                    totalLost += lost
+                    if (kind == "video") {
+                        val w = (s.members["frameWidth"] as? Number)?.toInt() ?: 0
+                        val h = (s.members["frameHeight"] as? Number)?.toInt() ?: 0
+                        if (w > 0 && h > 0 && (videoWidth == null || w * h > videoWidth * (videoHeight ?: 0))) {
+                            videoWidth = w
+                            videoHeight = h
+                            videoFps = (s.members["framesPerSecond"] as? Number)?.toInt()
+                            videoCodecId = s.members["codecId"]?.toString()
+                        }
+                    }
+                }
+
+                val deltaRecv = (totalReceived - prevInboundPackets).coerceAtLeast(0L)
+                val deltaLost = (totalLost - prevInboundLost).coerceAtLeast(0L)
+                prevInboundPackets = totalReceived
+                prevInboundLost = totalLost
+                val lossPct =
+                    if (deltaRecv + deltaLost > 0L) {
+                        ((deltaLost * 100L) / (deltaRecv + deltaLost)).toInt()
+                    } else {
+                        0
+                    }
+
+                val codecName =
+                    videoCodecId
+                        ?.let {
+                            report.statsMap[it]
+                                ?.members
+                                ?.get("mimeType")
+                                ?.toString()
+                        }?.substringAfter('/')
+                        ?.uppercase()
+
+                val quality =
+                    when {
+                        rttMs == null && deltaRecv == 0L -> CallQuality.UNKNOWN
+                        (rttMs != null && rttMs > 300) || lossPct >= 8 -> CallQuality.POOR
+                        (rttMs != null && rttMs > 150) || lossPct >= 3 -> CallQuality.FAIR
+                        else -> CallQuality.GOOD
+                    }
+
+                onStats(
+                    CallStats(
+                        quality = quality,
+                        rttMs = rttMs,
+                        packetLossPct = lossPct,
+                        videoCodec = codecName,
+                        videoWidth = videoWidth,
+                        videoHeight = videoHeight,
+                        videoFps = videoFps,
+                    ),
+                )
+            }
+        }
+
+        fun logAudioStats() {
+            val pc = peerConnection ?: return
+            pc.getStats { report ->
+                val outRtp = report.statsMap.values.firstOrNull { it.type == "outbound-rtp" && it.members["kind"] == "audio" }
+                val inRtp = report.statsMap.values.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "audio" }
+                val source = report.statsMap.values.firstOrNull { it.type == "media-source" && it.members["kind"] == "audio" }
+                Log.d(
+                    TAG,
+                    "RTP stats: outPackets=${outRtp?.members?.get("packetsSent")} " +
+                        "outBytes=${outRtp?.members?.get("bytesSent")} " +
+                        "micLevel=${source?.members?.get("audioLevel")} " +
+                        "inPackets=${inRtp?.members?.get("packetsReceived")} " +
+                        "inBytes=${inRtp?.members?.get("bytesReceived")}",
+                )
+            }
+        }
+
+        fun closeSession() {
+            _localVideo.value = null
+            _remoteVideos.value = emptyList()
+            try {
+                cameraCapturer?.stopCapture()
+            } catch (_: Exception) {
+            }
+            try {
+                cameraCapturer?.dispose()
+            } catch (_: Exception) {
+            }
+            cameraCapturer = null
+            try {
+                localVideoTrack?.dispose()
+            } catch (_: Exception) {
+            }
+            localVideoTrack = null
+            try {
+                videoSource?.dispose()
+            } catch (_: Exception) {
+            }
+            videoSource = null
+            try {
+                surfaceTextureHelper?.dispose()
+            } catch (_: Exception) {
+            }
+            surfaceTextureHelper = null
+            cameraSenderId = null
+            cameraMid = null
+            shareMid = null
+            receiveMids = emptyList()
+            cameraPaused = false
+            prevInboundPackets = 0L
+            prevInboundLost = 0L
+
+            try {
+                peerConnection?.close()
+                peerConnection?.dispose()
+            } catch (_: Exception) {
+            }
+            peerConnection = null
+            try {
+                localAudioTrack?.dispose()
+            } catch (_: Exception) {
+            }
+            localAudioTrack = null
+            try {
+                audioSource?.dispose()
+            } catch (_: Exception) {
+            }
+            audioSource = null
+            gatheredCandidates.clear()
+        }
+
+        private suspend fun waitForRelayOrGathering() {
+            withTimeoutOrNull(ICE_GATHER_TIMEOUT_MS) {
+                val start = System.currentTimeMillis()
+                while (!iceGatheringDone.isCompleted && !relayCandidateFound.isCompleted) {
+                    if (System.currentTimeMillis() - start >= ICE_GATHER_TIMEOUT_MS) break
+                    delay(50)
+                }
+                if (!iceGatheringDone.isCompleted) delay(250)
+            }
+        }
+
+        private companion object {
+            const val TAG = "WebRtcCall"
+            const val ICE_GATHER_TIMEOUT_MS = 2_500L
+            const val REMOTE_VIDEO_SLOTS = 4
+            const val CAMERA_WIDTH = 1280
+            const val CAMERA_HEIGHT = 720
+            const val CAMERA_FPS = 30
+            const val CAMERA_MAX_BITRATE_BPS = 1_200_000
+            const val CAMERA_MIN_BITRATE_BPS = 150_000
+        }
+    }
+
+private suspend fun PeerConnection.awaitCreateOffer(constraints: MediaConstraints): SessionDescription {
+    val deferred = CompletableDeferred<SessionDescription>()
+    createOffer(
+        object : SimpleSdpObserver() {
+            override fun onCreateSuccess(sdp: SessionDescription?) {
+                if (sdp != null) {
+                    deferred.complete(sdp)
+                } else {
+                    deferred.completeExceptionally(IllegalStateException("Null offer SDP"))
+                }
+            }
+
+            override fun onCreateFailure(error: String?) {
+                deferred.completeExceptionally(IllegalStateException("createOffer failed: $error"))
+            }
+        },
+        constraints,
+    )
+    return deferred.await()
+}
+
+private suspend fun PeerConnection.awaitCreateAnswer(constraints: MediaConstraints): SessionDescription {
+    val deferred = CompletableDeferred<SessionDescription>()
+    createAnswer(
+        object : SimpleSdpObserver() {
+            override fun onCreateSuccess(sdp: SessionDescription?) {
+                if (sdp != null) {
+                    deferred.complete(sdp)
+                } else {
+                    deferred.completeExceptionally(IllegalStateException("Null answer SDP"))
+                }
+            }
+
+            override fun onCreateFailure(error: String?) {
+                deferred.completeExceptionally(IllegalStateException("createAnswer failed: $error"))
+            }
+        },
+        constraints,
+    )
+    return deferred.await()
+}
+
+private suspend fun PeerConnection.awaitSetLocalDescription(sdp: SessionDescription) {
+    val deferred = CompletableDeferred<Unit>()
+    setLocalDescription(
+        object : SimpleSdpObserver() {
+            override fun onSetSuccess() {
+                deferred.complete(Unit)
+            }
+
+            override fun onSetFailure(error: String?) {
+                deferred.completeExceptionally(IllegalStateException("setLocalDescription failed: $error"))
+            }
+        },
+        sdp,
+    )
+    deferred.await()
+}
+
+private suspend fun PeerConnection.awaitSetRemoteDescription(sdp: SessionDescription) {
+    val deferred = CompletableDeferred<Unit>()
+    setRemoteDescription(
+        object : SimpleSdpObserver() {
+            override fun onSetSuccess() {
+                deferred.complete(Unit)
+            }
+
+            override fun onSetFailure(error: String?) {
+                deferred.completeExceptionally(IllegalStateException("setRemoteDescription failed: $error"))
+            }
+        },
+        sdp,
+    )
+    deferred.await()
+}
+
+private open class SimpleSdpObserver : SdpObserver {
+    override fun onCreateSuccess(sdp: SessionDescription?) = Unit
+
+    override fun onSetSuccess() = Unit
+
+    override fun onCreateFailure(error: String?) = Unit
+
+    override fun onSetFailure(error: String?) = Unit
+}

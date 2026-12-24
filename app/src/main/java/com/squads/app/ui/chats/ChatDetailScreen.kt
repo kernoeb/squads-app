@@ -342,6 +342,11 @@ fun ChatDetailScreen(
                         if (search.isOpen) {
                             ChatSearchActions(search)
                         } else {
+                            if (currentChat != null && currentChat.isOneOnOne && currentChat.id != NOTES_CHAT_ID) {
+                                currentChat.memberId?.takeIf { it.isNotBlank() }?.let {
+                                    com.squads.app.CallButtons(it, currentChat.title, currentChat.id)
+                                }
+                            }
                             IconButton(onClick = search::open) {
                                 Icon(painterResource(R.drawable.ic_search), contentDescription = "Search in chat")
                             }

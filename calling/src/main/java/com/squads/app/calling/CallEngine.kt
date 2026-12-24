@@ -1,0 +1,1058 @@
+package com.squads.app.calling
+
+import android.content.Context
+import android.util.Log
+import com.squads.app.calling.media.AudioRoute
+import com.squads.app.calling.media.AudioRouteManager
+import com.squads.app.calling.media.CallStats
+import com.squads.app.calling.media.PreparedOffer
+import com.squads.app.calling.media.WebRtcCallManager
+import com.squads.app.calling.service.CallForegroundService
+import com.squads.app.calling.service.CallNotificationManager
+import com.squads.app.calling.signaling.CallCallbackEvent
+import com.squads.app.calling.signaling.CallParticipant
+import com.squads.app.calling.signaling.CallbackLinks
+import com.squads.app.calling.signaling.Callee
+import com.squads.app.calling.signaling.FlightProxySignaling
+import com.squads.app.calling.signaling.IncomingCallNotification
+import com.squads.app.calling.signaling.InviteTarget
+import com.squads.app.calling.signaling.LocalParticipant
+import com.squads.app.calling.signaling.MeetingUrlParser
+import com.squads.app.calling.signaling.ParsedMeetingUrl
+import com.squads.app.calling.signaling.SignalingConversation
+import com.squads.app.calling.signaling.TeamsRelayClient
+import com.squads.app.calling.signaling.TrouterCallEventParser
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import org.webrtc.PeerConnection
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+sealed class CallPhase {
+    data object Idle : CallPhase()
+
+    data class IncomingRinging(
+        val callerName: String,
+        val callerMri: String,
+        val subtitle: String,
+        val isVideo: Boolean,
+    ) : CallPhase()
+
+    data class Outgoing(
+        val title: String,
+        val status: String,
+        val photoUserId: String? = null,
+    ) : CallPhase()
+
+    data class InLobby(
+        val title: String,
+    ) : CallPhase()
+
+    data class Connected(
+        val title: String,
+        val connectedAtMs: Long,
+        val photoUserId: String? = null,
+        val iceConnected: Boolean = false,
+    ) : CallPhase()
+
+    data class Ended(
+        val title: String,
+        val reason: String,
+    ) : CallPhase()
+}
+
+data class CallUiState(
+    val phase: CallPhase = CallPhase.Idle,
+    val isMuted: Boolean = false,
+    val isCameraOn: Boolean = false,
+    val isFrontCamera: Boolean = true,
+    val isMinimized: Boolean = false,
+    val isNearEar: Boolean = false,
+    val activeRoute: AudioRoute = AudioRoute.EARPIECE,
+    val availableRoutes: List<AudioRoute> = listOf(AudioRoute.EARPIECE, AudioRoute.SPEAKER),
+    val participants: List<CallParticipant> = emptyList(),
+    val subscribedRemoteMids: Set<String> = emptySet(),
+    val callStats: CallStats = CallStats(),
+)
+
+@Singleton
+class CallEngine
+    @Inject
+    constructor(
+        @param:ApplicationContext private val context: Context,
+        private val api: CallHost,
+        private val notifications: CallNotificationManager,
+        private val relayClient: TeamsRelayClient,
+        private val signaling: FlightProxySignaling,
+        private val webRtc: WebRtcCallManager,
+        private val audioRoutes: AudioRouteManager,
+    ) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        private val _uiState = MutableStateFlow(CallUiState())
+        val uiState: StateFlow<CallUiState> = _uiState
+
+        val localVideoTrack = webRtc.localVideo
+        val remoteVideoStreams = webRtc.remoteVideos
+        val eglContext get() = webRtc.sharedEglContext
+
+        private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val errors: SharedFlow<String> = _errors
+
+        // Active call session state
+        private var activeCallId: String? = null
+        private var activeChainId: String = ""
+        private var activeTitle: String = ""
+        private var activePhotoId: String? = null
+        private var activeLocalParticipant: LocalParticipant? = null
+        private var activeCallbacks: CallbackLinks? = null
+        private var activeConversation: SignalingConversation? = null
+        private var activePreparedOffer: PreparedOffer? = null
+        private var activeCallLegUrl: String? = null
+        private var activeMediaLinks: MutableMap<String, String> = mutableMapOf()
+        private var streamIdsByMid: Map<String, Long> = emptyMap()
+        private var subscribedSourcesByMid: MutableMap<String, Long> = mutableMapOf()
+        private var mediaDescReqId = 2
+        private var videoSeqNum = 1L
+        private var activeIncoming: IncomingCallNotification? = null
+        private var activeIncomingOfferSdp: String? = null
+        private var activeIncomingLinks: Map<String, String> = emptyMap()
+        private var activeIsEcho = false
+        private var echoBotAdded = false
+        private var echoBotSeen = false
+        private var activeIsOneToOne = false
+        private var remotePeerSeen = false
+        private var rosterMap: Map<String, CallParticipant> = emptyMap()
+        private var keepAliveJob: Job? = null
+        private var statsJob: Job? = null
+        private var clearEndedJob: Job? = null
+
+        init {
+            scope.launch {
+                audioRoutes.activeRoute.collect { route ->
+                    _uiState.value = _uiState.value.copy(activeRoute = route)
+                }
+            }
+            scope.launch {
+                audioRoutes.availableRoutes.collect { routes ->
+                    _uiState.value = _uiState.value.copy(availableRoutes = routes)
+                }
+            }
+            scope.launch {
+                audioRoutes.isNearEar.collect { near ->
+                    _uiState.value = _uiState.value.copy(isNearEar = near)
+                }
+            }
+            scope.launch {
+                api.events.collect { event ->
+                    when (event) {
+                        is CallEvent.CallCallback -> handleCallCallback(event)
+                        is CallEvent.IncomingCallPush -> handleIncomingPush(event.rawBody)
+                    }
+                }
+            }
+        }
+
+        // ─── Outgoing calls ──────────────────────────────────────────
+
+        fun startEchoTestCall() {
+            if (_uiState.value.phase !is CallPhase.Idle) return
+            scope.launch {
+                if (api.isDemoMode) {
+                    runDemoCall("Echo / Sound Test Service")
+                    return@launch
+                }
+                startOutgoingCall(
+                    title = "Echo / Sound Test",
+                    photoUserId = null,
+                    isEcho = true,
+                    targetFactory = { InviteTarget.Echo },
+                    direct = false,
+                )
+            }
+        }
+
+        fun callUser(
+            peerObjectId: String,
+            displayName: String,
+            chatId: String? = null,
+            startWithVideo: Boolean = false,
+        ) {
+            if (_uiState.value.phase !is CallPhase.Idle) return
+            scope.launch {
+                if (api.isDemoMode) {
+                    runDemoCall(displayName, peerObjectId)
+                    return@launch
+                }
+                val peerMri = if (peerObjectId.startsWith("8:")) peerObjectId else "8:orgid:$peerObjectId"
+                startOutgoingCall(
+                    title = displayName,
+                    photoUserId = peerObjectId.removePrefix("8:orgid:"),
+                    isEcho = false,
+                    startWithVideo = startWithVideo,
+                    targetFactory = { myId ->
+                        val thread =
+                            chatId?.takeIf { it.isNotBlank() }
+                                ?: FlightProxySignaling.oneToOneThread(myId, peerMri)
+                                ?: ""
+                        InviteTarget.People(
+                            callees = listOf(Callee(mri = peerMri, displayName = displayName)),
+                            threadId = thread,
+                        )
+                    },
+                    direct = true,
+                )
+            }
+        }
+
+        fun joinMeeting(
+            meetingUrl: String,
+            title: String,
+        ): Boolean {
+            val parsed = MeetingUrlParser.parse(meetingUrl) ?: return false
+            if (_uiState.value.phase !is CallPhase.Idle) return true
+            scope.launch {
+                if (api.isDemoMode) {
+                    runDemoCall(title)
+                    return@launch
+                }
+                joinTeamsMeeting(parsed, title)
+            }
+            return true
+        }
+
+        private suspend fun startOutgoingCall(
+            title: String,
+            photoUserId: String?,
+            isEcho: Boolean,
+            startWithVideo: Boolean = false,
+            targetFactory: (myObjectId: String) -> InviteTarget,
+            direct: Boolean,
+        ) {
+            clearEndedJob?.cancel()
+            val callId = UUID.randomUUID().toString()
+            val chainId = UUID.randomUUID().toString()
+            activeCallId = callId
+            activeChainId = chainId
+            activeTitle = title
+            activePhotoId = photoUserId
+            activeIsEcho = isEcho
+            echoBotAdded = false
+            echoBotSeen = false
+            activeIsOneToOne = direct
+            remotePeerSeen = false
+            activeMediaLinks.clear()
+            streamIdsByMid = emptyMap()
+            subscribedSourcesByMid.clear()
+            rosterMap = emptyMap()
+
+            _uiState.value =
+                CallUiState(
+                    phase = CallPhase.Outgoing(title = title, status = "Connecting…", photoUserId = photoUserId),
+                    isMuted = false,
+                    isCameraOn = startWithVideo,
+                    isMinimized = false,
+                    activeRoute = audioRoutes.activeRoute.value,
+                    availableRoutes = audioRoutes.availableRoutes.value,
+                )
+            CallForegroundService.updateOngoing(context, title, "Connecting…")
+
+            try {
+                val surl = ensureTrouterSurl()
+                val me = api.getMe()
+                val localParticipant =
+                    LocalParticipant(
+                        mri = "8:orgid:${me.id}",
+                        displayName = me.displayName,
+                        endpointId = api.currentEpid,
+                    )
+                val callbacks = CallbackLinks(surl, callId)
+                activeLocalParticipant = localParticipant
+                activeCallbacks = callbacks
+
+                val relayGrant = relayClient.getRelayGrant()
+                audioRoutes.start(defaultSpeaker = startWithVideo)
+                val includeVideo = !isEcho
+                webRtc.openSession(relayGrant, includeVideoLines = includeVideo) { iceState -> onIceStateChanged(iceState) }
+                if (startWithVideo) {
+                    val started = webRtc.startCamera(frontFacing = true)
+                    _uiState.value = _uiState.value.copy(isCameraOn = started, isFrontCamera = true)
+                }
+
+                val target = targetFactory(me.id)
+                val preparedOffer =
+                    webRtc.createLocalOffer(
+                        waitForCandidates = direct && target.isOneToOne,
+                        includeVideoLines = includeVideo,
+                    )
+                activePreparedOffer = preparedOffer
+
+                val modalities = if (startWithVideo) listOf("Audio", "Video") else listOf("Audio")
+                val conv =
+                    signaling.createConversation(
+                        from = localParticipant,
+                        offerSdp = preparedOffer.teamsSdp,
+                        mediaLegId = UUID.randomUUID().toString(),
+                        callbacks = callbacks,
+                        target = target,
+                        modalities = modalities,
+                        direct = direct,
+                        chainId = chainId,
+                    )
+                activeConversation = conv
+                conv.roster?.let { updateRoster(it) }
+
+                if (activeCallId == callId && _uiState.value.phase is CallPhase.Outgoing) {
+                    val status = if (isEcho) "Connecting to Echo Bot…" else "Calling…"
+                    _uiState.value =
+                        _uiState.value.copy(
+                            phase = CallPhase.Outgoing(title = title, status = status, photoUserId = photoUserId),
+                        )
+                    CallForegroundService.updateOngoing(context, title, status)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Outgoing call failed", e)
+                _errors.tryEmit("Call failed: ${e.message ?: "unknown error"}")
+                finishCall("Call failed")
+            }
+        }
+
+        private suspend fun joinTeamsMeeting(
+            parsed: ParsedMeetingUrl,
+            title: String,
+        ) {
+            clearEndedJob?.cancel()
+            val callId = UUID.randomUUID().toString()
+            val chainId = UUID.randomUUID().toString()
+            activeCallId = callId
+            activeChainId = chainId
+            activeTitle = title
+            activePhotoId = null
+            activeIsEcho = false
+            echoBotAdded = false
+            echoBotSeen = false
+            activeIsOneToOne = false
+            remotePeerSeen = false
+            activeMediaLinks.clear()
+            streamIdsByMid = emptyMap()
+            subscribedSourcesByMid.clear()
+            rosterMap = emptyMap()
+
+            _uiState.value =
+                CallUiState(
+                    phase = CallPhase.Outgoing(title = title, status = "Joining meeting…"),
+                    activeRoute = audioRoutes.activeRoute.value,
+                    availableRoutes = audioRoutes.availableRoutes.value,
+                )
+            CallForegroundService.updateOngoing(context, title, "Joining meeting…")
+
+            try {
+                val surl = ensureTrouterSurl()
+                val me = api.getMe()
+                val localParticipant =
+                    LocalParticipant(
+                        mri = "8:orgid:${me.id}",
+                        displayName = me.displayName,
+                        endpointId = api.currentEpid,
+                    )
+                val callbacks = CallbackLinks(surl, callId)
+                activeLocalParticipant = localParticipant
+                activeCallbacks = callbacks
+
+                val (target, subscribed) =
+                    when (parsed) {
+                        is ParsedMeetingUrl.Direct -> {
+                            val sub = signaling.subscribeMeeting(localParticipant, callbacks, parsed.target, chainId)
+                            parsed.target to sub
+                        }
+                        is ParsedMeetingUrl.ByCode -> {
+                            signaling.resolveMeetingByCode(
+                                from = localParticipant,
+                                callbacks = callbacks,
+                                meetingCode = parsed.meetingCode,
+                                passcode = parsed.passcode,
+                                meetingUrl = parsed.meetingUrl,
+                                chainId = chainId,
+                            )
+                        }
+                    }
+                activeConversation = subscribed
+                subscribed.roster?.let { updateRoster(it) }
+
+                val relayGrant = relayClient.getRelayGrant()
+                audioRoutes.start(defaultSpeaker = true)
+                webRtc.openSession(relayGrant, includeVideoLines = true) { iceState -> onIceStateChanged(iceState) }
+
+                val preparedOffer = webRtc.createLocalOffer(waitForCandidates = false, includeVideoLines = true)
+                activePreparedOffer = preparedOffer
+
+                val joined =
+                    signaling.joinMeeting(
+                        subscribed = subscribed,
+                        from = localParticipant,
+                        offerSdp = preparedOffer.teamsSdp,
+                        mediaLegId = UUID.randomUUID().toString(),
+                        callbacks = callbacks,
+                        meeting = target,
+                        modalities = listOf("Audio", "Video"),
+                        chainId = chainId,
+                    )
+                Log.i(TAG, "joinMeeting posted OK: callId=$callId controller=${joined.controller}")
+                activeConversation = joined
+                joined.roster?.let { updateRoster(it) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Join meeting failed", e)
+                _errors.tryEmit("Could not join meeting: ${e.message ?: "error"}")
+                finishCall("Could not join meeting")
+            }
+        }
+
+        // ─── Incoming calls ──────────────────────────────────────────
+
+        private suspend fun handleIncomingPush(rawBody: String) {
+            val notif = TrouterCallEventParser.decodeIncomingCallPush(rawBody) ?: return
+            if (_uiState.value.phase !is CallPhase.Idle) {
+                Log.d(TAG, "Ignoring incoming call while busy: ${notif.callId}")
+                return
+            }
+
+            clearEndedJob?.cancel()
+            val chainId = UUID.randomUUID().toString()
+            activeCallId = notif.callId
+            activeChainId = chainId
+            activeIncoming = notif
+            activeTitle = notif.subject ?: notif.callerName
+            activePhotoId = notif.callerMri.removePrefix("8:orgid:")
+            activeIsEcho = false
+            echoBotSeen = false
+            activeIsOneToOne = !notif.isMultiParty
+            remotePeerSeen = false
+            rosterMap = emptyMap()
+
+            val subtitle = if (notif.isVideo) "Incoming video call (audio)" else "Incoming Teams call"
+            _uiState.value =
+                CallUiState(
+                    phase =
+                        CallPhase.IncomingRinging(
+                            callerName = activeTitle,
+                            callerMri = notif.callerMri,
+                            subtitle = subtitle,
+                            isVideo = notif.isVideo,
+                        ),
+                    isMinimized = false,
+                    activeRoute = audioRoutes.activeRoute.value,
+                    availableRoutes = audioRoutes.availableRoutes.value,
+                )
+            notifications.showIncoming(activeTitle, subtitle)
+
+            try {
+                val surl = ensureTrouterSurl()
+                val me = api.getMe()
+                val localParticipant =
+                    LocalParticipant(
+                        mri = "8:orgid:${me.id}",
+                        displayName = me.displayName,
+                        endpointId = api.currentEpid,
+                        participantId = notif.participantId.ifBlank { UUID.randomUUID().toString() },
+                    )
+                val callbacks = CallbackLinks(surl, notif.callId)
+                activeLocalParticipant = localParticipant
+                activeCallbacks = callbacks
+
+                val attachUrl = notif.links["attach"] ?: return
+                val attached =
+                    signaling.attachIncoming(
+                        attachUrl = attachUrl,
+                        from = localParticipant,
+                        callbacks = callbacks,
+                        controller = notif.conversationController,
+                        needsMedia = notif.offerSdp == null,
+                        chainId = chainId,
+                    )
+                activeIncomingOfferSdp = attached.offerSdp ?: notif.offerSdp
+                activeIncomingLinks = notif.links + attached.links
+                activeCallLegUrl = activeIncomingLinks["callLeg"]
+                activeConversation = attached.conversation
+                attached.conversation?.roster?.let { updateRoster(it) }
+
+                activeIncomingLinks["progress"]?.let { progressUrl ->
+                    runCatching { signaling.sendRinging(progressUrl, localParticipant, chainId) }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Attach incoming call failed", e)
+            }
+        }
+
+        fun acceptIncoming() {
+            val phase = _uiState.value.phase
+            if (phase !is CallPhase.IncomingRinging) return
+            val offerSdp = activeIncomingOfferSdp
+            val acceptanceUrl = activeIncomingLinks["acceptance"]
+            val localParticipant = activeLocalParticipant
+            val callbacks = activeCallbacks
+            if (offerSdp == null || acceptanceUrl == null || localParticipant == null || callbacks == null) {
+                _errors.tryEmit("Incoming call is still attaching, please retry")
+                return
+            }
+
+            scope.launch {
+                _uiState.value =
+                    _uiState.value.copy(
+                        phase = CallPhase.Outgoing(title = activeTitle, status = "Connecting…", photoUserId = activePhotoId),
+                    )
+                notifications.dismissIncoming()
+                CallForegroundService.updateOngoing(context, activeTitle, "Connecting…")
+
+                try {
+                    val relayGrant = relayClient.getRelayGrant()
+                    audioRoutes.start(defaultSpeaker = false)
+                    webRtc.openSession(relayGrant, includeVideoLines = false) { iceState -> onIceStateChanged(iceState) }
+
+                    val answerTeamsSdp = webRtc.acceptRemoteOffer(offerSdp)
+                    val ackLinks =
+                        signaling.acceptIncoming(
+                            acceptanceUrl = acceptanceUrl,
+                            from = localParticipant,
+                            answerSdp = answerTeamsSdp,
+                            mediaLegId = UUID.randomUUID().toString(),
+                            callbacks = callbacks,
+                            modalities = listOf("Audio"),
+                            chainId = activeChainId,
+                        )
+                    activeMediaLinks.putAll(activeIncomingLinks)
+                    activeMediaLinks.putAll(ackLinks)
+                    ackLinks["callLeg"]?.let { activeCallLegUrl = it }
+
+                    val connectedAt = System.currentTimeMillis()
+                    _uiState.value =
+                        _uiState.value.copy(
+                            phase =
+                                CallPhase.Connected(
+                                    title = activeTitle,
+                                    connectedAtMs = connectedAt,
+                                    photoUserId = activePhotoId,
+                                ),
+                        )
+                    CallForegroundService.updateOngoing(context, activeTitle, "In call", connectedAt)
+                    startKeepAlive(30L)
+                    startStatsLogging()
+                    activeConversation?.let { conv ->
+                        runCatching { signaling.updateMuted(conv, localParticipant, false, activeChainId) }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Accept incoming failed", e)
+                    _errors.tryEmit("Failed to answer: ${e.message ?: "error"}")
+                    finishCall("Could not answer")
+                }
+            }
+        }
+
+        fun declineIncoming() {
+            val phase = _uiState.value.phase
+            if (phase !is CallPhase.IncomingRinging) return
+            val callLeg = activeCallLegUrl ?: activeIncomingLinks["callLeg"]
+            val chainId = activeChainId
+            scope.launch {
+                if (callLeg != null) {
+                    runCatching { signaling.declineIncoming(callLeg, chainId) }
+                }
+                finishCall("Declined")
+            }
+        }
+
+        // ─── Trouter callbacks ───────────────────────────────────────
+
+        private suspend fun handleCallCallback(cb: CallEvent.CallCallback) {
+            val json =
+                try {
+                    TrouterCallEventParser.decodeCallbackBody(cb.body, cb.contentEncoding)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to decode call callback body: ${e.message}")
+                    return
+                }
+            val (callId, event) = TrouterCallEventParser.classifyCallback(cb.url, json) ?: return
+            if (callId != activeCallId) return
+
+            Log.d(TAG, "Call event [$callId]: $event")
+            when (event) {
+                is CallCallbackEvent.Progress -> {
+                    if (event.status == "ringing" && _uiState.value.phase is CallPhase.Outgoing) {
+                        _uiState.value =
+                            _uiState.value.copy(
+                                phase = CallPhase.Outgoing(title = activeTitle, status = "Ringing…", photoUserId = activePhotoId),
+                            )
+                        CallForegroundService.updateOngoing(context, activeTitle, "Ringing…")
+                    }
+                }
+                is CallCallbackEvent.Acceptance -> handleAcceptance(event)
+                is CallCallbackEvent.MediaAnswer -> {
+                    val prepared = activePreparedOffer ?: return
+                    event.links["callLeg"]?.let { activeCallLegUrl = it }
+                    runCatching { webRtc.applyRemoteAnswer(event.sdp, prepared) }
+                }
+                is CallCallbackEvent.MediaRenegotiation -> handleRenegotiation(event)
+                is CallCallbackEvent.MediaAcknowledgement -> {
+                    event.links["callLeg"]?.let { activeCallLegUrl = it }
+                }
+                is CallCallbackEvent.RosterUpdate -> updateRoster(event.body)
+                is CallCallbackEvent.ConversationUpdate -> {
+                    event.body.optJSONObject("roster")?.let { updateRoster(it) }
+                }
+                is CallCallbackEvent.CallEnded -> {
+                    val reason = if (event.phrase.isNotBlank()) event.phrase else "Call ended"
+                    finishCall(reason)
+                }
+                CallCallbackEvent.ConversationEnd -> finishCall("Meeting ended")
+                is CallCallbackEvent.Other -> Unit
+            }
+        }
+
+        private suspend fun handleAcceptance(acc: CallCallbackEvent.Acceptance) {
+            activeMediaLinks.putAll(acc.links)
+            acc.links["callLeg"]?.let { activeCallLegUrl = it }
+            val prepared = activePreparedOffer
+            val callbacks = activeCallbacks
+
+            if (acc.inLobby) {
+                _uiState.value = _uiState.value.copy(phase = CallPhase.InLobby(title = activeTitle))
+                CallForegroundService.updateOngoing(context, activeTitle, "Waiting in lobby…")
+                return
+            }
+
+            try {
+                if (prepared != null) {
+                    streamIdsByMid = webRtc.applyRemoteAnswer(acc.sdp, prepared)
+                }
+                if (callbacks != null) {
+                    acc.links["acknowledgement"]?.let { ackUrl ->
+                        val ackLinks = signaling.sendAcceptanceAck(ackUrl, callbacks, activeChainId)
+                        activeMediaLinks.putAll(ackLinks)
+                        ackLinks["callLeg"]?.let { activeCallLegUrl = it }
+                    }
+                }
+
+                val connectedAt = System.currentTimeMillis()
+                _uiState.value =
+                    _uiState.value.copy(
+                        phase =
+                            CallPhase.Connected(
+                                title = activeTitle,
+                                connectedAtMs = connectedAt,
+                                photoUserId = activePhotoId,
+                            ),
+                    )
+                CallForegroundService.updateOngoing(context, activeTitle, "In call", connectedAt)
+                startKeepAlive(acc.keepAliveSeconds ?: 30L)
+                startStatsLogging()
+
+                val conv = activeConversation
+                val from = activeLocalParticipant
+                if (conv != null && from != null) {
+                    runCatching { signaling.updateMuted(conv, from, _uiState.value.isMuted, activeChainId) }
+                }
+                syncRemoteVideoSubscriptions()
+
+                if (activeIsEcho && !echoBotAdded) {
+                    echoBotAdded = true
+                    if (conv != null && from != null && callbacks != null) {
+                        val myId = from.mri.removePrefix("8:orgid:")
+                        val botId = FlightProxySignaling.ECHO_BOT_MRI.removePrefix("28:")
+                        val echoThread = conv.chatThread ?: "19:${myId}_$botId@unq.gbl.spaces"
+                        runCatching {
+                            signaling.addEchoBot(
+                                conversation = conv,
+                                from = from,
+                                threadId = echoThread,
+                                callbacks = callbacks,
+                                chainId = activeChainId,
+                            )
+                        }.onFailure { Log.w(TAG, "addEchoBot failed: ${it.message}") }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to apply call acceptance", e)
+                _errors.tryEmit("Media setup failed: ${e.message ?: "error"}")
+                finishCall("Media error")
+            }
+        }
+
+        private suspend fun handleRenegotiation(reneg: CallCallbackEvent.MediaRenegotiation) {
+            reneg.links["callLeg"]?.let { activeCallLegUrl = it }
+            val answerUrl = reneg.links["mediaAnswer"] ?: return
+            val from = activeLocalParticipant ?: return
+            val callbacks = activeCallbacks ?: return
+            try {
+                val answerSdp = webRtc.acceptRemoteOffer(reneg.sdp)
+                signaling.acceptIncoming(
+                    acceptanceUrl = answerUrl,
+                    from = from,
+                    answerSdp = answerSdp,
+                    mediaLegId = UUID.randomUUID().toString(),
+                    callbacks = callbacks,
+                    modalities = listOf("Audio"),
+                    chainId = activeChainId,
+                )
+                if (_uiState.value.phase is CallPhase.InLobby) {
+                    val connectedAt = System.currentTimeMillis()
+                    _uiState.value =
+                        _uiState.value.copy(
+                            phase =
+                                CallPhase.Connected(
+                                    title = activeTitle,
+                                    connectedAtMs = connectedAt,
+                                    photoUserId = activePhotoId,
+                                ),
+                        )
+                    CallForegroundService.updateOngoing(context, activeTitle, "In call", connectedAt)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Renegotiation handling failed: ${e.message}")
+            }
+        }
+
+        // ─── In-call controls ────────────────────────────────────────
+
+        fun toggleMute() {
+            val next = !_uiState.value.isMuted
+            webRtc.setMicMuted(next)
+            _uiState.value = _uiState.value.copy(isMuted = next)
+            val conv = activeConversation
+            val from = activeLocalParticipant
+            if (conv != null && from != null) {
+                scope.launch {
+                    runCatching { signaling.updateMuted(conv, from, next, activeChainId) }
+                }
+            }
+        }
+
+        fun toggleCamera() {
+            if (_uiState.value.phase !is CallPhase.Connected && _uiState.value.phase !is CallPhase.Outgoing) return
+            val turningOn = !_uiState.value.isCameraOn
+            scope.launch {
+                try {
+                    if (turningOn) {
+                        val started = webRtc.startCamera(frontFacing = _uiState.value.isFrontCamera)
+                        if (!started) {
+                            _errors.tryEmit("Could not start camera")
+                            return@launch
+                        }
+                        if (audioRoutes.activeRoute.value == AudioRoute.EARPIECE) {
+                            audioRoutes.selectRoute(AudioRoute.SPEAKER)
+                        }
+                    } else {
+                        webRtc.stopCamera()
+                    }
+                    _uiState.value = _uiState.value.copy(isCameraOn = turningOn)
+
+                    val camMid = activePreparedOffer?.cameraMid ?: "1"
+                    val updateDescUrl = activeMediaLinks["updateMediaDescriptions"]
+                    val renegUrl = activeMediaLinks["mediaRenegotiation"]
+                    val from = activeLocalParticipant
+                    val callbacks = activeCallbacks
+                    if (updateDescUrl != null) {
+                        runCatching {
+                            signaling.updateMediaDescriptions(
+                                url = updateDescUrl,
+                                mid = camMid,
+                                sending = turningOn,
+                                requestId = ++mediaDescReqId,
+                                chainId = activeChainId,
+                            )
+                        }.onFailure { Log.w(TAG, "updateMediaDescriptions failed: ${it.message}") }
+                    } else if (renegUrl != null && from != null && callbacks != null && !activeIsEcho) {
+                        runCatching {
+                            val offer = webRtc.createLocalOffer(waitForCandidates = activeIsOneToOne, includeVideoLines = true)
+                            activePreparedOffer = offer
+                            signaling.renegotiateMedia(
+                                url = renegUrl,
+                                from = from,
+                                callbacks = callbacks,
+                                offerSdp = offer.teamsSdp,
+                                mediaLegId = UUID.randomUUID().toString(),
+                                modalities = if (turningOn) listOf("Audio", "Video") else listOf("Audio"),
+                                direct = activeIsOneToOne,
+                                chainId = activeChainId,
+                            )
+                        }.onFailure { Log.w(TAG, "renegotiateMedia failed: ${it.message}") }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "toggleCamera failed", e)
+                    _errors.tryEmit("Camera error: ${e.message ?: "unknown error"}")
+                }
+            }
+        }
+
+        fun switchCamera() {
+            if (!_uiState.value.isCameraOn) return
+            webRtc.switchCamera { isFront ->
+                _uiState.value = _uiState.value.copy(isFrontCamera = isFront)
+            }
+        }
+
+        fun selectAudioRoute(route: AudioRoute) = audioRoutes.selectRoute(route)
+
+        fun cycleSpeaker() = audioRoutes.cycleSpeaker()
+
+        fun setMinimized(minimized: Boolean) {
+            _uiState.value = _uiState.value.copy(isMinimized = minimized)
+        }
+
+        fun hangUp() {
+            val phase = _uiState.value.phase
+            if (phase is CallPhase.Idle) return
+            if (phase is CallPhase.IncomingRinging) {
+                declineIncoming()
+                return
+            }
+            val callLeg = activeCallLegUrl
+            val conv = activeConversation
+            val from = activeLocalParticipant
+            val chainId = activeChainId
+            val wasConnecting = phase is CallPhase.Outgoing
+
+            scope.launch {
+                if (callLeg != null) {
+                    runCatching { signaling.endCallLeg(callLeg, chainId) }
+                }
+                if (conv != null && from != null) {
+                    runCatching { signaling.leaveConversation(conv, from, cancel = wasConnecting, chainId = chainId) }
+                }
+                finishCall("Call ended")
+            }
+        }
+
+        fun teardownOnLogout() {
+            relayClient.clearCache()
+            if (_uiState.value.phase !is CallPhase.Idle) {
+                hangUp()
+            }
+        }
+
+        // ─── Helpers ─────────────────────────────────────────────────
+
+        private suspend fun ensureTrouterSurl(): String {
+            api.currentSurl?.let { return it }
+            api.start()
+            repeat(50) {
+                api.currentSurl?.let { return it }
+                delay(100)
+            }
+            throw IllegalStateException("Trouter realtime connection is not ready yet")
+        }
+
+        private fun startKeepAlive(intervalSeconds: Long) {
+            keepAliveJob?.cancel()
+            val delayMs = (intervalSeconds.coerceIn(15L, 120L)) * 1000L
+            keepAliveJob =
+                scope.launch {
+                    while (true) {
+                        delay(delayMs)
+                        val leg = activeCallLegUrl ?: continue
+                        runCatching { signaling.keepCallAlive(leg, activeChainId) }
+                    }
+                }
+        }
+
+        private fun onIceStateChanged(state: PeerConnection.IceConnectionState) {
+            val phase = _uiState.value.phase
+            if (phase is CallPhase.Connected) {
+                val connected =
+                    state == PeerConnection.IceConnectionState.CONNECTED ||
+                        state == PeerConnection.IceConnectionState.COMPLETED
+                _uiState.value = _uiState.value.copy(phase = phase.copy(iceConnected = connected))
+            }
+        }
+
+        fun setAppInBackground(inBackground: Boolean) {
+            if (_uiState.value.isCameraOn) {
+                webRtc.setCameraPaused(inBackground)
+            }
+        }
+
+        private fun startStatsLogging() {
+            statsJob?.cancel()
+            statsJob =
+                scope.launch {
+                    while (true) {
+                        delay(3_000)
+                        webRtc.collectStats { stats ->
+                            if (_uiState.value.phase is CallPhase.Connected) {
+                                _uiState.value = _uiState.value.copy(callStats = stats)
+                            }
+                        }
+                    }
+                }
+        }
+
+        private fun updateRoster(body: org.json.JSONObject) {
+            rosterMap =
+                TrouterCallEventParser.applyRosterUpdate(
+                    current = rosterMap,
+                    body = body,
+                    ownEndpointId = activeLocalParticipant?.endpointId,
+                )
+            _uiState.value = _uiState.value.copy(participants = rosterMap.values.toList())
+            syncRemoteVideoSubscriptions()
+
+            // EchoWatch: Echo Bot leaves after playing back the test recording — end call cleanly.
+            if (activeIsEcho) {
+                if (FlightProxySignaling.ECHO_BOT_MRI in rosterMap) {
+                    echoBotSeen = true
+                } else if (echoBotSeen) {
+                    Log.d(TAG, "Echo Bot left the call — hanging up")
+                    hangUp()
+                }
+            } else if (activeIsOneToOne) {
+                val ownMri = activeLocalParticipant?.mri
+                val hasOther = rosterMap.keys.any { it != ownMri }
+                if (hasOther) {
+                    remotePeerSeen = true
+                } else if (remotePeerSeen && _uiState.value.phase is CallPhase.Connected) {
+                    Log.d(TAG, "Remote peer left 1:1 call — hanging up")
+                    hangUp()
+                }
+            }
+        }
+
+        private fun syncRemoteVideoSubscriptions() {
+            val applyUrl = activeMediaLinks["applyChannelParameters"] ?: return
+            val prepared = activePreparedOffer ?: return
+            val participants = rosterMap.values
+
+            // 1. Subscribe to active remote screen share (VBSS)
+            val shareMid = prepared.shareMid
+            val shareStreamId = shareMid?.let { streamIdsByMid[it] }
+            if (shareMid != null && shareStreamId != null) {
+                val sharerSource = participants.firstNotNullOfOrNull { it.screenSourceId }
+                if (subscribedSourcesByMid[shareMid] != sharerSource) {
+                    if (sharerSource != null) {
+                        subscribedSourcesByMid[shareMid] = sharerSource
+                        if (audioRoutes.activeRoute.value == AudioRoute.EARPIECE) {
+                            audioRoutes.selectRoute(AudioRoute.SPEAKER)
+                        }
+                    } else {
+                        subscribedSourcesByMid.remove(shareMid)
+                    }
+                    val seq = ++videoSeqNum
+                    Log.i(TAG, "Subscribing screen share mid=$shareMid streamId=$shareStreamId sourceId=$sharerSource")
+                    scope.launch {
+                        runCatching {
+                            signaling.subscribeVideoSource(
+                                url = applyUrl,
+                                mid = shareMid,
+                                streamMsid = shareStreamId,
+                                sourceId = sharerSource,
+                                isScreenShare = true,
+                                sequenceNumber = seq,
+                                chainId = activeChainId,
+                            )
+                        }.onFailure { Log.w(TAG, "subscribeVideoSource(share) failed: ${it.message}") }
+                    }
+                }
+            }
+
+            // 2. Subscribe to remote participants' cameras on our receiveMids
+            val remoteVideoSources = participants.mapNotNull { it.videoSourceId }.take(prepared.receiveMids.size)
+            prepared.receiveMids.forEachIndexed { idx, mid ->
+                val streamId = streamIdsByMid[mid] ?: return@forEachIndexed
+                val wantedSource = remoteVideoSources.getOrNull(idx)
+                if (subscribedSourcesByMid[mid] != wantedSource) {
+                    if (wantedSource != null) {
+                        subscribedSourcesByMid[mid] = wantedSource
+                    } else {
+                        subscribedSourcesByMid.remove(mid)
+                    }
+                    val seq = ++videoSeqNum
+                    Log.i(TAG, "Subscribing remote video mid=$mid streamId=$streamId sourceId=$wantedSource")
+                    scope.launch {
+                        runCatching {
+                            signaling.subscribeVideoSource(
+                                url = applyUrl,
+                                mid = mid,
+                                streamMsid = streamId,
+                                sourceId = wantedSource,
+                                isScreenShare = false,
+                                sequenceNumber = seq,
+                                chainId = activeChainId,
+                            )
+                        }.onFailure { Log.w(TAG, "subscribeVideoSource(video) failed: ${it.message}") }
+                    }
+                }
+            }
+            _uiState.value = _uiState.value.copy(subscribedRemoteMids = subscribedSourcesByMid.keys.toSet())
+        }
+
+        private fun finishCall(reason: String) {
+            keepAliveJob?.cancel()
+            keepAliveJob = null
+            statsJob?.cancel()
+            statsJob = null
+            webRtc.closeSession()
+            audioRoutes.stop()
+            notifications.dismissIncoming()
+            CallForegroundService.stop(context)
+
+            val title = activeTitle.ifBlank { "Call" }
+            activeCallId = null
+            activeConversation = null
+            activePreparedOffer = null
+            activeCallLegUrl = null
+            activeIncoming = null
+            activeIncomingOfferSdp = null
+            activeIncomingLinks = emptyMap()
+            activeLocalParticipant = null
+            activeCallbacks = null
+            activeMediaLinks.clear()
+            streamIdsByMid = emptyMap()
+            subscribedSourcesByMid.clear()
+            rosterMap = emptyMap()
+
+            _uiState.value =
+                CallUiState(
+                    phase = CallPhase.Ended(title = title, reason = reason),
+                    isMinimized = false,
+                )
+            clearEndedJob?.cancel()
+            clearEndedJob =
+                scope.launch {
+                    delay(1_800)
+                    if (_uiState.value.phase is CallPhase.Ended) {
+                        _uiState.value = CallUiState()
+                    }
+                }
+        }
+
+        private suspend fun runDemoCall(
+            title: String,
+            photoUserId: String? = null,
+        ) {
+            activeTitle = title
+            activePhotoId = photoUserId
+            _uiState.value = CallUiState(phase = CallPhase.Outgoing(title, "Calling (demo)…", photoUserId))
+            delay(1_200)
+            if (_uiState.value.phase !is CallPhase.Outgoing) return
+            _uiState.value =
+                _uiState.value.copy(
+                    phase = CallPhase.Connected(title, System.currentTimeMillis(), photoUserId, iceConnected = true),
+                    participants =
+                        listOf(
+                            CallParticipant("8:orgid:you", "You", isMuted = false),
+                            CallParticipant("8:orgid:peer", title, isMuted = false),
+                        ),
+                )
+        }
+
+        private companion object {
+            const val TAG = "CallEngine"
+        }
+    }

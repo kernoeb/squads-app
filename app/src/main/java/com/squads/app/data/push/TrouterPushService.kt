@@ -36,6 +36,8 @@ import javax.inject.Inject
  */
 @AndroidEntryPoint
 class TrouterPushService : Service() {
+    @Inject lateinit var calls: com.squads.app.CallLifecycle
+
     @Inject lateinit var trouterClient: TrouterClient
 
     @Inject lateinit var authManager: AuthManager

@@ -42,6 +42,7 @@ class TrouterClient
     constructor(
         private val httpClient: OkHttpClient,
         private val api: TeamsApiClient,
+        private val callInbox: com.squads.app.CallInbox,
         private val networkMonitor: NetworkMonitor,
         private val authManager: AuthManager,
         private val regionConfig: RegionConfig,
@@ -87,6 +88,9 @@ class TrouterClient
 
         @Volatile
         private var ws: WebSocket? = null
+        internal val currentEpid get() = epid
+        internal val currentSurl get() = trouterSurl?.takeIf { _isConnected.value }
+
         private var epid = UUID.randomUUID().toString()
 
         @Volatile
@@ -457,7 +461,9 @@ class TrouterClient
                     return
                 }
 
+                if (callInbox.callback(url, payload)) return
                 val body = JSONObject(payload.optString("body", "{}"))
+                if (callInbox.incoming(body)) return
                 val resourceType = body.optString("resourceType", "")
                 val resource = body.optJSONObject("resource") ?: return
                 val messageType = resource.optString("messagetype", "")

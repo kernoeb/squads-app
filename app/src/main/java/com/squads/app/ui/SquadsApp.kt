@@ -143,11 +143,14 @@ fun SquadsApp(
         }
     } else {
         key(tenantSwitchVersion) {
-            MainApp(
-                authViewModel = authViewModel,
-                pendingChatId = pendingChatId,
-                onPendingChatConsumed = onPendingChatConsumed,
-            )
+            androidx.compose.foundation.layout.Box {
+                MainApp(
+                    authViewModel = authViewModel,
+                    pendingChatId = pendingChatId,
+                    onPendingChatConsumed = onPendingChatConsumed,
+                )
+                com.squads.app.CallingOverlay()
+            }
         }
     }
 }

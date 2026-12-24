@@ -224,6 +224,7 @@ class TeamsApiClient
             contentType: String,
             headers: Map<String, String> = emptyMap(),
             token: String? = null,
+            method: String = "POST",
         ): String =
             withContext(Dispatchers.IO) {
                 val requestBody = body.toRequestBody(contentType.toMediaType())
@@ -231,7 +232,7 @@ class TeamsApiClient
                     Request
                         .Builder()
                         .url(url)
-                        .post(requestBody)
+                        .method(method, requestBody)
                         .header("User-Agent", USER_AGENT)
                 token?.let { builder.header("Authorization", "Bearer $it") }
                 headers.forEach { (k, v) -> builder.header(k, v) }
