@@ -36,3 +36,9 @@ The calling flavor uses Jetpack Core-Telecom for system call controls and audio 
 - Expand the ongoing call notification. Check mute/unmute, speaker/earpiece where available, and hang-up. Confirm the controls reflect changes from the call screen and that an old notification cannot control a new session.
 - Limit the uplink and inspect `Camera output profile` in logcat. The output ceilings are 720p30, 480p20 and 240p12. Two consecutive degraded samples lower the ceiling; four stable improvement samples raise it one level. WebRTC may send less. Check that audio remains usable.
 - Leave background push enabled on a quiet connection. Check message delivery after 10 minutes, during Doze, and after a network switch. Compare wakeups and delivery latency against the previous build before drawing conclusions about battery life.
+
+## H.264 decoder checks
+
+- Join a meeting with a desktop camera already streaming. Compare `AVC output: HW` / `SW` with `AndroidVideoDecoder: initDecodeInternal name` and rendered frame counts. On hardware with a 96×96 minimum, a 140×78 preview should use software. A supported keyframe (for example 424×236) should restore hardware. A stream starting at a supported size can go straight to HW.
+- Repeat with a desktop presentation, PiP and camera toggles. The stats pill summarizes AVC decoders that have produced a frame (`HW+SW` for mixed streams). A driver failure allows another hardware attempt on a keyframe after 15 seconds. Other codec families use the default WebRTC factory.
+- When upgrading stream-webrtc verify `org.webrtc.PlatformDecoderAccess` against the package-private platform software factory and retest on a device.

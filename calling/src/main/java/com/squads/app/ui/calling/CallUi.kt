@@ -839,6 +839,7 @@ private fun CallStatsPill(stats: CallStats) {
     val parts =
         buildList {
             stats.videoCodec?.let { add(it) }
+            stats.avcDecoders?.let { add(it) }
             if (stats.videoWidth != null && stats.videoHeight != null) {
                 val fps = stats.videoFps?.let { "@${it}fps" } ?: ""
                 add("${stats.videoWidth}×${stats.videoHeight}$fps")

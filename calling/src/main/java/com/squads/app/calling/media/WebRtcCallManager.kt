@@ -19,7 +19,6 @@ import org.webrtc.AudioTrack
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
-import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
@@ -74,6 +73,7 @@ data class CallStats(
     val rttMs: Int? = null,
     val packetLossPct: Int? = null,
     val videoCodec: String? = null,
+    val avcDecoders: String? = null,
     val videoWidth: Int? = null,
     val videoHeight: Int? = null,
     val videoFps: Int? = null,
@@ -87,6 +87,7 @@ class WebRtcCallManager
     ) {
         private val initialized = AtomicBoolean(false)
         private var eglBase: EglBase? = null
+        private var avcFactory: AvcDecoderFactory? = null
         private var factory: PeerConnectionFactory? = null
 
         private var peerConnection: PeerConnection? = null
@@ -164,7 +165,7 @@ class WebRtcCallManager
                     .setUseHardwareNoiseSuppressor(true)
                     .createAudioDeviceModule()
             val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
-            val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
+            val decoderFactory = AvcDecoderFactory(egl.eglBaseContext).also { avcFactory = it }
             val created =
                 PeerConnectionFactory
                     .builder()
@@ -691,6 +692,7 @@ class WebRtcCallManager
                         rttMs = rttMs,
                         packetLossPct = lossPct,
                         videoCodec = codecName,
+                        avcDecoders = avcFactory?.activeModes,
                         videoWidth = videoWidth,
                         videoHeight = videoHeight,
                         videoFps = videoFps,
