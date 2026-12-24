@@ -79,12 +79,18 @@ class CallNotificationManager
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             val answerIntent =
-                PendingIntent.getBroadcast(
-                    context,
-                    REQ_ANSWER,
-                    Intent(context, CallActionReceiver::class.java).setAction(ACTION_ANSWER),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
+                if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    openIntent
+                } else {
+                    PendingIntent.getBroadcast(
+                        context,
+                        REQ_ANSWER,
+                        Intent(context, CallActionReceiver::class.java).setAction(ACTION_ANSWER),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                }
             val declineIntent =
                 PendingIntent.getBroadcast(
                     context,

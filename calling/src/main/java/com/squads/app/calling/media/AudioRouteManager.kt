@@ -107,10 +107,26 @@ class AudioRouteManager
                 ) = Unit
             }
 
+        @Volatile internal var telecomRoute: ((AudioRoute) -> Unit)? = null
+
+        internal fun telecomSelected(route: AudioRoute) {
+            _activeRoute.value = route
+            updateProximityWakeLock(active && route == AudioRoute.EARPIECE)
+        }
+
+        internal fun telecomAvailable(routes: List<AudioRoute>) {
+            _availableRoutes.value = routes
+        }
+
         fun start(defaultSpeaker: Boolean = false) {
             if (active || audioManager == null) return
             active = true
             defaultSpeakerOnFallback = defaultSpeaker
+            if (telecomRoute != null) {
+                telecomSelected(_activeRoute.value)
+                if (defaultSpeaker && _activeRoute.value == AudioRoute.EARPIECE) selectRoute(AudioRoute.SPEAKER)
+                return
+            }
             previousMode = audioManager.mode
 
             val attrs =
@@ -166,6 +182,10 @@ class AudioRouteManager
         }
 
         fun selectRoute(route: AudioRoute) {
+            telecomRoute?.let {
+                it(route)
+                return
+            }
             val am = audioManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val targetTypes =
@@ -199,6 +219,14 @@ class AudioRouteManager
         }
 
         fun stop() {
+            if (telecomRoute != null) {
+                telecomRoute = null
+                active = false
+                updateProximityWakeLock(false)
+                _activeRoute.value = AudioRoute.EARPIECE
+                _availableRoutes.value = listOf(AudioRoute.EARPIECE, AudioRoute.SPEAKER)
+                return
+            }
             if (!active || audioManager == null) return
             active = false
             if (deviceCallbackRegistered) {

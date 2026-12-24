@@ -9,6 +9,17 @@ The normal Gradle invocation omits `:calling`. Existing release tasks and output
 
 Both `releaseDev` APKs use R8 and resource shrinking. They share `com.squads.app.dev`, so installing one replaces the other if signatures match. Use a separate device or profile for tests. The default production package is separate.
 
+Add `-Parm64Only` for ARM64-only test builds. Omit it for universal APKs.
+
+The calling flavor uses Jetpack Core-Telecom for system call controls and audio endpoints. Grant microphone access before testing headset answer. If microphone permission is missing, the notification opens the app to request it. Background calls also require notifications and background push.
+
+## Recovery checks
+
+- Switch Wi-Fi to mobile data while sending a chat message. After the default route validates and stays stable for 750 ms, check Trouter registration and subsequent delivery. Repeat with a brief DNS outage.
+- Repeat during a meeting. Check whether media resumes directly or through a new ICE offer. A sustained disconnect allows one restart per outage if the original offer, signaling link and registered callback address are available. Incoming answer-only sessions do not have a local offer to restart.
+- Pause a desktop presentation on a static slide. A share with no new packets should not cause repeated subscriptions. A subscribed camera with unchanged frame counters for 12 seconds should be retried, with a 30-second cooldown.
+- Mute in the app, then mute and unmute from the headset. The app mute must remain in effect. End a call while offline and confirm local capture stops without waiting for a server response.
+
 `app/src/standard` supplies empty call hooks. `app/src/calling` connects the app's account, transport, chat and calendar to the library through `CallHost`. The library owns signaling, media, call UI, notifications, services, permissions and WebRTC keep rules. The app owns the Trouter connection. Background incoming calls require background notifications to be enabled.
 
 ## Device checks

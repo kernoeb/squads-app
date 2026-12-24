@@ -66,6 +66,8 @@ enum class CallQuality {
 }
 
 data class CallStats(
+    val packetsByMid: Map<String, Long> = emptyMap(),
+    val decodedByMid: Map<String, Long> = emptyMap(),
     val quality: CallQuality = CallQuality.UNKNOWN,
     val rttMs: Int? = null,
     val packetLossPct: Int? = null,
@@ -155,6 +157,7 @@ class WebRtcCallManager
         suspend fun openSession(
             relayGrant: RelayGrant,
             includeVideoLines: Boolean,
+            muted: () -> Boolean,
             onIceStateChange: (PeerConnection.IceConnectionState) -> Unit,
         ) = withContext(Dispatchers.Default) {
             closeSession()
@@ -241,7 +244,7 @@ class WebRtcCallManager
                     mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
                 }
             val src = pcf.createAudioSource(audioConstraints)
-            val track = pcf.createAudioTrack("squads-audio-0", src).apply { setEnabled(true) }
+            val track = pcf.createAudioTrack("squads-audio-0", src).apply { setEnabled(!muted()) }
             audioSource = src
             localAudioTrack = track
             pc.addTrack(track, listOf("squads-stream"))
@@ -272,12 +275,29 @@ class WebRtcCallManager
             }
         }
 
+        fun canRestartIce() = peerConnection?.signalingState() == PeerConnection.SignalingState.STABLE
+
+        suspend fun rollbackRestart() {
+            val pc = peerConnection ?: return
+            if (pc.signalingState() == PeerConnection.SignalingState.HAVE_LOCAL_OFFER) {
+                pc.awaitSetLocalDescription(SessionDescription(SessionDescription.Type.ROLLBACK, ""))
+            }
+        }
+
         suspend fun createLocalOffer(
             waitForCandidates: Boolean,
+            restart: Boolean = false,
             includeVideoLines: Boolean = false,
         ): PreparedOffer =
             withContext(Dispatchers.Default) {
                 val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
+                if (restart) {
+                    check(pc.signalingState() == PeerConnection.SignalingState.STABLE)
+                    gatheredCandidates.clear()
+                    iceGatheringDone = CompletableDeferred()
+                    relayCandidateFound = CompletableDeferred()
+                    pc.restartIce()
+                }
                 val constraints =
                     MediaConstraints().apply {
                         mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
@@ -306,6 +326,7 @@ class WebRtcCallManager
 
                 if (waitForCandidates) {
                     waitForRelayOrGathering()
+                    if (restart) check(gatheredCandidates.isNotEmpty())
                 }
                 val screenSet = setOfNotNull(shMid)
                 val signaled = NgcSdpTranslator.toTeamsOffer(normalizedSdp, screenShareMids = screenSet)
@@ -569,6 +590,8 @@ class WebRtcCallManager
                         ?.times(1000.0)
                         ?.toInt()
 
+                val packets = mutableMapOf<String, Long>()
+                val decoded = mutableMapOf<String, Long>()
                 var totalReceived = 0L
                 var totalLost = 0L
                 var videoWidth: Int? = null
@@ -584,6 +607,10 @@ class WebRtcCallManager
                     totalReceived += recv
                     totalLost += lost
                     if (kind == "video") {
+                        val mid = s.members["mid"] as? String
+                        if (mid != null) packets[mid] = (packets[mid] ?: 0L) + recv
+                        val frames = s.members["framesDecoded"] as? Number
+                        if (mid != null && frames != null) decoded[mid] = (decoded[mid] ?: 0L) + frames.toLong()
                         val w = (s.members["frameWidth"] as? Number)?.toInt() ?: 0
                         val h = (s.members["frameHeight"] as? Number)?.toInt() ?: 0
                         if (w > 0 && h > 0 && (videoWidth == null || w * h > videoWidth * (videoHeight ?: 0))) {
@@ -626,6 +653,8 @@ class WebRtcCallManager
 
                 onStats(
                     CallStats(
+                        decodedByMid = decoded,
+                        packetsByMid = packets,
                         quality = quality,
                         rttMs = rttMs,
                         packetLossPct = lossPct,
