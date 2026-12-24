@@ -6,6 +6,8 @@ internal fun heartbeatDelay(
     inboundAgeMs: Long,
 ): Long =
     when {
+        // One early probe at the idle boundary. OkHttp still enforces WebSocket pong timeouts.
+        background && inboundAgeMs >= 60_000L -> 40_000L
         inboundAgeMs >= 45_000L -> 15_000L
         background -> 45_000L
         else -> 25_000L

@@ -18,7 +18,7 @@ class CallActionReceiver : BroadcastReceiver() {
         when (intent?.action) {
             CallNotificationManager.ACTION_ANSWER -> callEngine.acceptIncoming()
             CallNotificationManager.ACTION_DECLINE -> callEngine.declineIncoming()
-            CallNotificationManager.ACTION_HANGUP -> callEngine.hangUp()
+            else -> callEngine.applyNotificationAction(intent?.data?.schemeSpecificPart, intent?.action)
         }
     }
 }

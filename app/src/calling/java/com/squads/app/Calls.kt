@@ -125,7 +125,8 @@ fun CallingOverlay() {
     CompositionLocalProvider(
         LocalCallAvatar provides { name, size, id -> Avatar(name = name, size = size, photoUrl = id?.let(::graphProfilePhotoUrl)) },
     ) {
-        CallOverlayHost(hiltViewModel())
+        val model: CallViewModel = hiltViewModel()
+        CallOverlayHost(model, rememberCallPip(model))
     }
 }
 

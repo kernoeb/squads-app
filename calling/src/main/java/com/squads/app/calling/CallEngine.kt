@@ -118,7 +118,43 @@ class CallEngine
         val errors = _errors.receiveAsFlow()
 
         // Active call session state
+        @Volatile internal var notificationSession: String? = null
+            private set
+
         @Volatile private var activeCallId: String? = null
+            set(value) {
+                notificationSession = value?.let { UUID.randomUUID().toString() }
+                field = value
+            }
+
+        @Synchronized internal fun applyNotificationAction(
+            session: String?,
+            action: String?,
+        ) {
+            if (session == null || session != notificationSession) return
+            if (action == CallNotificationManager.ACTION_HANGUP) {
+                hangUp()
+                return
+            }
+            val state = _uiState.value
+            if (state.phase !is CallPhase.Connected) return
+            when (action) {
+                CallNotificationManager.ACTION_MUTE -> if (!state.isMuted) toggleMute()
+                CallNotificationManager.ACTION_UNMUTE -> if (state.isMuted) toggleMute()
+                CallNotificationManager.ACTION_SPEAKER ->
+                    if (AudioRoute.SPEAKER in
+                        state.availableRoutes
+                    ) {
+                        selectAudioRoute(AudioRoute.SPEAKER)
+                    }
+                CallNotificationManager.ACTION_EARPIECE ->
+                    if (AudioRoute.EARPIECE in
+                        state.availableRoutes
+                    ) {
+                        selectAudioRoute(AudioRoute.EARPIECE)
+                    }
+            }
+        }
 
         @Volatile private var meetingJoinId: String? = null
         private var joinDeadline: Job? = null
@@ -308,7 +344,7 @@ class CallEngine
                     activeRoute = audioRoutes.activeRoute.value,
                     availableRoutes = audioRoutes.availableRoutes.value,
                 )
-            CallForegroundService.updateOngoing(context, title, "Connecting…")
+            CallForegroundService.updateOngoing(context, notificationSession, title, "Connecting…")
 
             try {
                 val surl = ensureTrouterSurl(callId) ?: return
@@ -369,7 +405,7 @@ class CallEngine
                         _uiState.value.copy(
                             phase = CallPhase.Outgoing(title = title, status = status, photoUserId = photoUserId),
                         )
-                    CallForegroundService.updateOngoing(context, title, status)
+                    CallForegroundService.updateOngoing(context, notificationSession, title, status)
                 }
             } catch (e: Exception) {
                 if (activeCallId != callId) return
@@ -414,7 +450,7 @@ class CallEngine
                     activeRoute = audioRoutes.activeRoute.value,
                     availableRoutes = audioRoutes.availableRoutes.value,
                 )
-            CallForegroundService.updateOngoing(context, title, "Joining meeting…")
+            CallForegroundService.updateOngoing(context, notificationSession, title, "Joining meeting…")
 
             try {
                 if (closePrevious != null) {
@@ -601,7 +637,7 @@ class CallEngine
             scope.launch {
                 if (activeCallId != incomingId) return@launch
                 notifications.dismissIncoming()
-                CallForegroundService.updateOngoing(context, activeTitle, "Connecting…")
+                CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "Connecting…")
 
                 try {
                     val relayGrant = relayClient.getRelayGrant()
@@ -638,7 +674,7 @@ class CallEngine
                                     photoUserId = activePhotoId,
                                 ),
                         )
-                    CallForegroundService.updateOngoing(context, activeTitle, "In call", connectedAt)
+                    CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "In call", connectedAt)
                     startKeepAlive(30L)
                     startStatsLogging()
                     activeConversation?.let { conv ->
@@ -710,7 +746,7 @@ class CallEngine
                             _uiState.value.copy(
                                 phase = CallPhase.Outgoing(title = activeTitle, status = "Ringing…", photoUserId = activePhotoId),
                             )
-                        CallForegroundService.updateOngoing(context, activeTitle, "Ringing…")
+                        CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "Ringing…")
                     }
                 }
                 is CallCallbackEvent.Acceptance -> handleAcceptance(callId, event)
@@ -766,7 +802,7 @@ class CallEngine
 
             if (acc.inLobby) {
                 _uiState.value = _uiState.value.copy(phase = CallPhase.InLobby(title = activeTitle))
-                CallForegroundService.updateOngoing(context, activeTitle, "Waiting in lobby…")
+                CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "Waiting in lobby…")
                 return
             }
 
@@ -796,7 +832,7 @@ class CallEngine
                                 photoUserId = activePhotoId,
                             ),
                     )
-                CallForegroundService.updateOngoing(context, activeTitle, "In call", connectedAt)
+                CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "In call", connectedAt)
                 startKeepAlive(acc.keepAliveSeconds ?: 30L)
                 startStatsLogging()
 
@@ -860,7 +896,7 @@ class CallEngine
                                     photoUserId = activePhotoId,
                                 ),
                         )
-                    CallForegroundService.updateOngoing(context, activeTitle, "In call", connectedAt)
+                    CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "In call", connectedAt)
                     startStatsLogging()
                 }
             } catch (e: Exception) {

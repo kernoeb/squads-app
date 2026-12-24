@@ -98,7 +98,27 @@ class WebRtcCallManager
         private var cameraMid: String? = null
         private var shareMid: String? = null
         private var receiveMids: List<String> = emptyList()
-        private var videoSource: VideoSource? = null
+
+        @Volatile private var videoSource: VideoSource? = null
+        private var adaptiveVideo = AdaptiveVideo()
+
+        @Synchronized private fun releaseVideoSource() {
+            val source = videoSource
+            videoSource = null
+            adaptiveVideo = AdaptiveVideo()
+            runCatching { source?.dispose() }
+        }
+
+        @Synchronized private fun adaptVideo(
+            source: VideoSource?,
+            quality: CallQuality,
+        ) {
+            if (source == null || source !== videoSource || cameraPaused) return
+            val profile = adaptiveVideo.sample(quality) ?: return
+            source.adaptOutputFormat(profile.width, profile.height, profile.fps)
+            Log.d(TAG, "Camera output profile: $profile")
+        }
+
         private var localVideoTrack: VideoTrack? = null
         private var cameraCapturer: CameraVideoCapturer? = null
         private var surfaceTextureHelper: SurfaceTextureHelper? = null
@@ -452,7 +472,6 @@ class WebRtcCallManager
                     vTrack = pcf.createVideoTrack("squads-video-0", vSource).apply { setEnabled(true) }
                     cameraCapturer = capturer
                     surfaceTextureHelper = helper
-                    videoSource = vSource
                     localVideoTrack = vTrack
                     isFrontCamera = enumerator.isFrontFacing(targetName)
                     _localVideo.value = vTrack
@@ -480,6 +499,7 @@ class WebRtcCallManager
                         configureCameraSenderParameters(sender)
                     }
                     cameraPaused = false
+                    videoSource = vSource
                     true
                 } catch (e: Exception) {
                     Log.e(TAG, "startCamera failed", e)
@@ -491,7 +511,6 @@ class WebRtcCallManager
                     runCatching { helper?.dispose() }
                     cameraCapturer = null
                     localVideoTrack = null
-                    videoSource = null
                     surfaceTextureHelper = null
                     false
                 }
@@ -519,11 +538,7 @@ class WebRtcCallManager
                 } catch (_: Exception) {
                 }
                 localVideoTrack = null
-                try {
-                    videoSource?.dispose()
-                } catch (_: Exception) {
-                }
-                videoSource = null
+                releaseVideoSource()
                 try {
                     surfaceTextureHelper?.dispose()
                 } catch (_: Exception) {
@@ -580,10 +595,12 @@ class WebRtcCallManager
 
         fun collectStats(onStats: (CallStats) -> Unit) {
             val pc = peerConnection ?: return
+            val sourceAtRequest = videoSource
             pc.getStats { report ->
                 val stats = report.statsMap.values
+                val selectedId = stats.firstNotNullOfOrNull { it.members["selectedCandidatePairId"] as? String }
                 val activePair =
-                    stats.firstOrNull {
+                    selectedId?.let { report.statsMap[it] } ?: stats.firstOrNull {
                         it.type == "candidate-pair" &&
                             (it.members["nominated"] == true || it.members["state"] == "succeeded") &&
                             it.members["currentRoundTripTime"] != null
@@ -661,6 +678,8 @@ class WebRtcCallManager
                         else -> CallQuality.GOOD
                     }
 
+                val outgoingBps = (activePair?.members?.get("availableOutgoingBitrate") as? Number)?.toLong()
+                adaptVideo(sourceAtRequest, cameraQuality(quality, outgoingBps))
                 onStats(
                     CallStats(
                         sentAudioPackets = sentAudioPackets,
@@ -713,11 +732,7 @@ class WebRtcCallManager
             } catch (_: Exception) {
             }
             localVideoTrack = null
-            try {
-                videoSource?.dispose()
-            } catch (_: Exception) {
-            }
-            videoSource = null
+            releaseVideoSource()
             try {
                 surfaceTextureHelper?.dispose()
             } catch (_: Exception) {

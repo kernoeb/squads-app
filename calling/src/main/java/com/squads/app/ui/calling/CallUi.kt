@@ -134,7 +134,34 @@ fun rememberCameraPermissionRunner(): (action: () -> Unit) -> Unit = rememberPer
  * shows IncomingCallOverlay, full-screen ActiveCallScreen, or compact ActiveCallBanner when minimized.
  */
 @Composable
-fun CallOverlayHost(callViewModel: CallViewModel) {
+fun CallOverlayHost(
+    callViewModel: CallViewModel,
+    inPip: Boolean = false,
+) {
+    if (inPip) {
+        val state by callViewModel.uiState.collectAsState()
+        val streams by callViewModel.remoteVideoStreams.collectAsState()
+        val local by callViewModel.localVideoTrack.collectAsState()
+        val active = streams.filter { it.mid in state.subscribedRemoteMids }
+        val remote = active.firstOrNull { it.isScreenShare } ?: active.firstOrNull()
+        val track = remote?.track ?: local?.takeIf { state.isCameraOn }
+        Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+            if (state.phase is CallPhase.Connected && track != null && !state.recovering) {
+                VideoRendererView(
+                    track,
+                    callViewModel.eglContext,
+                    Modifier.fillMaxSize(),
+                    mirror = remote == null && state.isFrontCamera,
+                    scalingType = org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+                )
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (state.recovering || state.phase is CallPhase.Outgoing) "Reconnecting…" else "Squads", color = Color.White)
+                }
+            }
+        }
+        return
+    }
     var failure by androidx.compose.runtime.saveable
         .rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(callViewModel) {

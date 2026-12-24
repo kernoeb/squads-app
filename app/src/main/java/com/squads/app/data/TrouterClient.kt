@@ -138,21 +138,16 @@ class TrouterClient
             val routes = networkMonitor.validatedRoute
             val initialRoute = routes.value
             owner.launch {
-                var previous = initialRoute
-                var observedRoute = initialRoute != null
+                var lastValidated = initialRoute
                 routes.collectLatest { route ->
-                    val old = previous
-                    previous = route
-                    if (route == null || route == old) return@collectLatest
+                    if (route == null) return@collectLatest
                     delay(750L)
                     synchronized(this@TrouterClient) {
                         if (scope !== owner || routes.value != route) return@synchronized
-                        // First validation can race with a healthy initial handshake.
-                        if (old == null && initialRoute == null && ws != null && !observedRoute) {
-                            observedRoute = true
-                            return@synchronized
-                        }
-                        observedRoute = true
+                        // Brief revalidation of the same network need not tear down a healthy socket.
+                        val previous = lastValidated
+                        lastValidated = route
+                        if (ws != null && (previous == null || (previous == route && _isConnected.value))) return@synchronized
                         reconnectJob?.cancel()
                         reconnectJob = null
                         val stale = ws
@@ -165,7 +160,7 @@ class TrouterClient
                     }
                 }
             }
-            connect()
+            if (networkMonitor.isOnline.value) connect() else scheduleReconnect()
         }
 
         // A user-initiated call should not wait behind a background DNS retry.

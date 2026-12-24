@@ -29,3 +29,10 @@ The calling flavor uses Jetpack Core-Telecom for system call controls and audio 
 3. Start a video call, toggle the camera, switch audio routes and send a screen share from the desktop client. Verify rotation and zoom on Android.
 4. Join a Teams meeting from Calendar. Check the lobby, participant list and hang-up.
 5. Receive a call in the foreground and with the phone locked. Test decline, answer and notification cleanup. Check logout and tenant switching during a call.
+
+## Picture-in-picture, notification and network checks
+
+- With a full-screen video call open, press Home. On devices allowing PiP, check that a presentation takes priority over a remote camera and then the local camera. Return to full screen. Audio-only calls and the minimized in-app banner should stay out of PiP.
+- Expand the ongoing call notification. Check mute/unmute, speaker/earpiece where available, and hang-up. Confirm the controls reflect changes from the call screen and that an old notification cannot control a new session.
+- Limit the uplink and inspect `Camera output profile` in logcat. The output ceilings are 720p30, 480p20 and 240p12. Two consecutive degraded samples lower the ceiling; four stable improvement samples raise it one level. WebRTC may send less. Check that audio remains usable.
+- Leave background push enabled on a quiet connection. Check message delivery after 10 minutes, during Doze, and after a network switch. Compare wakeups and delivery latency against the previous build before drawing conclusions about battery life.

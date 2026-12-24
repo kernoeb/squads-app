@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -112,6 +113,7 @@ class CallNotificationManager
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(openIntent)
                 .setFullScreenIntent(openIntent, true)
                 .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declineIntent, answerIntent))
@@ -121,7 +123,11 @@ class CallNotificationManager
         fun buildOngoingNotification(
             title: String,
             statusText: String,
-            connectedAtMs: Long? = null,
+            connectedAtMs: Long?,
+            session: String,
+            muted: Boolean,
+            speaker: Boolean,
+            canSwitch: Boolean,
         ): Notification {
             ensureChannels()
             val openIntent =
@@ -134,13 +140,15 @@ class CallNotificationManager
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-            val hangupIntent =
+
+            fun control(action: String) =
                 PendingIntent.getBroadcast(
                     context,
                     REQ_HANGUP,
-                    Intent(context, CallActionReceiver::class.java).setAction(ACTION_HANGUP),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    Intent(context, CallActionReceiver::class.java).setAction(action).setData(Uri.fromParts("squads-call", session, null)),
+                    PendingIntent.FLAG_IMMUTABLE,
                 )
+            val hangupIntent = control(ACTION_HANGUP)
             val peer =
                 Person
                     .Builder()
@@ -154,9 +162,22 @@ class CallNotificationManager
                 .setContentText(statusText)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(openIntent)
                 .apply {
                     if (connectedAtMs != null) {
+                        addAction(
+                            android.R.drawable.ic_btn_speak_now,
+                            if (muted) "Unmute" else "Mute",
+                            control(if (muted) ACTION_UNMUTE else ACTION_MUTE),
+                        )
+                        if (canSwitch) {
+                            addAction(
+                                android.R.drawable.ic_lock_silent_mode_off,
+                                if (speaker) "Earpiece" else "Speaker",
+                                control(if (speaker) ACTION_EARPIECE else ACTION_SPEAKER),
+                            )
+                        }
                         setWhen(connectedAtMs)
                         setUsesChronometer(true)
                     }
@@ -172,6 +193,10 @@ class CallNotificationManager
             const val ACTION_OPEN_CALL = "com.squads.app.ACTION_OPEN_CALL"
             const val ACTION_ANSWER = "com.squads.app.ACTION_CALL_ANSWER"
             const val ACTION_DECLINE = "com.squads.app.ACTION_CALL_DECLINE"
+            const val ACTION_MUTE = "com.squads.app.MUTE"
+            const val ACTION_UNMUTE = "com.squads.app.UNMUTE"
+            const val ACTION_SPEAKER = "com.squads.app.SPEAKER"
+            const val ACTION_EARPIECE = "com.squads.app.EARPIECE"
             const val ACTION_HANGUP = "com.squads.app.ACTION_CALL_HANGUP"
             private const val REQ_OPEN = 100
             private const val REQ_ANSWER = 101
