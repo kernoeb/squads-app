@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "squads"
 include(":app")
+if (providers.gradleProperty("withCalling").isPresent) include(":calling")

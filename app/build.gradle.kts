@@ -8,7 +8,21 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val withCalling = providers.gradleProperty("withCalling").isPresent
+
 android {
+    if (withCalling) {
+        flavorDimensions += "calls"
+        productFlavors {
+            create("standard") { dimension = "calls" }
+            create("calling") { dimension = "calls" }
+        }
+    } else {
+        sourceSets
+            .getByName("main")
+            .kotlin.directories
+            .add("src/standard/java")
+    }
     namespace = "com.squads.app"
     compileSdk {
         version =
@@ -20,6 +34,9 @@ android {
     defaultConfig {
         applicationId = "com.squads.app"
         minSdk = 26
+        if (providers.gradleProperty("arm64Only").isPresent) {
+            ndk { abiFilters += "arm64-v8a" }
+        }
         targetSdk = 35
         versionCode = 17
         versionName = "0.10.0"
@@ -108,10 +125,11 @@ val verifyReleaseSigning =
         }
     }
 tasks.configureEach {
-    if (name == "packageRelease" || name == "signReleaseBundle") dependsOn(verifyReleaseSigning)
+    if (name.matches(Regex("(package(Standard|Calling)?Release|sign(Standard|Calling)?ReleaseBundle)"))) dependsOn(verifyReleaseSigning)
 }
 
 dependencies {
+    if (withCalling) add("callingImplementation", project(":calling"))
     // Compose BOM — single version for all Compose libs
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)

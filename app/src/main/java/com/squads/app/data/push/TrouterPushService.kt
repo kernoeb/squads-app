@@ -36,6 +36,8 @@ import javax.inject.Inject
  */
 @AndroidEntryPoint
 class TrouterPushService : Service() {
+    @Inject lateinit var calls: com.squads.app.CallLifecycle
+
     @Inject lateinit var trouterClient: TrouterClient
 
     @Inject lateinit var authManager: AuthManager
@@ -65,6 +67,7 @@ class TrouterPushService : Service() {
 
     private fun stopForLostAccess() {
         collectorJob?.cancel()
+        calls.hangUp()
         trouterClient.stop()
         chatNotifier.cancelAll()
         stopSelf()
