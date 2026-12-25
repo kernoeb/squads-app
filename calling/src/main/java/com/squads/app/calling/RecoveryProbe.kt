@@ -2,6 +2,21 @@ package com.squads.app.calling
 
 internal enum class RecoveryResult { WAIT, RESUMED, STALLED, UNKNOWN }
 
+internal enum class FailedRestart { REJOIN, RETRY_ONLINE, ASK_USER }
+
+/** Only a meeting can be rejoined, and only once without a network change in between. */
+internal fun afterFailedRestart(
+    inMeeting: Boolean,
+    online: Boolean,
+    canRejoin: Boolean,
+): FailedRestart =
+    when {
+        !inMeeting -> FailedRestart.ASK_USER
+        !online -> FailedRestart.RETRY_ONLINE
+        canRejoin -> FailedRestart.REJOIN
+        else -> FailedRestart.ASK_USER
+    }
+
 /** Only a previously decoding, still subscribed camera justifies a disruptive rejoin. */
 internal class RecoveryProbe(
     private var audio: Long,

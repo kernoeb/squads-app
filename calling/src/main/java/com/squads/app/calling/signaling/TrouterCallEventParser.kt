@@ -99,6 +99,8 @@ sealed class CallCallbackEvent {
         val body: JSONObject,
     ) : CallCallbackEvent()
 
+    data object AdmitFailed : CallCallbackEvent()
+
     data class CallEnded(
         val code: Int,
         val subCode: Int,
@@ -172,6 +174,7 @@ object TrouterCallEventParser {
                 "conversation" to "rosterUpdate" -> CallCallbackEvent.RosterUpdate(body)
                 "conversation" to "conversationUpdate" -> CallCallbackEvent.ConversationUpdate(body)
                 "conversation" to "conversationEnd" -> CallCallbackEvent.ConversationEnd
+                "conversation" to "admitParticipantFailure" -> CallCallbackEvent.AdmitFailed
                 else -> CallCallbackEvent.Other(scope, eventName)
             }
         return callId to event
@@ -274,6 +277,7 @@ object TrouterCallEventParser {
         current: Map<String, CallParticipant>,
         body: JSONObject,
         ownEndpointId: String? = null,
+        ownMri: String? = null,
     ): Map<String, CallParticipant> {
         val participantsObj = body.optJSONObject("participants") ?: return current
         val next = current.toMutableMap()
@@ -296,9 +300,12 @@ object TrouterCallEventParser {
                     ?: mri.removePrefix("8:orgid:")
             val endpoints = entry.optJSONObject("endpoints")
             var muted = existing?.isMuted ?: false
-            var inLobby = state.equals("inLobby", ignoreCase = true)
-            var videoSourceId: Long? = null
-            var screenSourceId: Long? = null
+            val inLobby = endpoints?.let(::waitsInLobby) ?: existing?.inLobby ?: false
+            // A reduced update can leave the streams out. That does not mean the camera is off.
+            val hasStreams = endpoints != null && listsStreams(endpoints)
+            val keepStreams = !hasStreams && !inLobby
+            var videoSourceId = if (keepStreams) existing?.videoSourceId else null
+            var screenSourceId = if (keepStreams) existing?.screenSourceId else null
             if (endpoints != null) {
                 val epKeys = endpoints.keys()
                 while (epKeys.hasNext()) {
@@ -307,9 +314,6 @@ object TrouterCallEventParser {
                     val epState = ep.optJSONObject("endpointState")?.optJSONObject("state") ?: ep.optJSONObject("state")
                     if (epState != null && epState.has("isMuted")) {
                         muted = epState.optBoolean("isMuted", muted)
-                    }
-                    if (ep.optString("state", "").equals("inLobby", ignoreCase = true)) {
-                        inLobby = true
                     }
                     // Skip our own phone endpoint when looking for remote video/screen sources,
                     // but DO allow other endpoints of the same user (e.g. desktop PC sharing screen).
@@ -328,7 +332,8 @@ object TrouterCallEventParser {
                             val sourceId = st.optLong("sourceId", -1L).takeIf { it > 0L } ?: continue
                             if (isScreen) {
                                 screenSourceId = sourceId
-                            } else {
+                            } else if (mri != ownMri) {
+                                // Teams keeps listing our own camera for a while after a call that was cut off.
                                 videoSourceId = sourceId
                             }
                         }
@@ -346,6 +351,47 @@ object TrouterCallEventParser {
                 )
         }
         return next
+    }
+
+    private fun listsStreams(endpoints: JSONObject): Boolean =
+        endpoints
+            .keys()
+            .asSequence()
+            .any { endpoints.optJSONObject(it)?.optJSONObject("call")?.optJSONArray("mediaStreams") != null }
+
+    /** What an update holds, without names or ids, so it can go to logcat. */
+    internal fun rosterShape(body: JSONObject): String {
+        val people = body.optJSONObject("participants") ?: return "none"
+        return people
+            .keys()
+            .asSequence()
+            .mapNotNull(people::optJSONObject)
+            .joinToString { person ->
+                val endpoints = person.optJSONObject("endpoints")
+                val detail =
+                    when {
+                        endpoints == null -> "no-endpoints"
+                        listsStreams(endpoints) -> "streams"
+                        else -> "no-streams"
+                    }
+                "${person.optString("state", "?")}/$detail"
+            }
+    }
+
+    // Someone waiting has a "lobby" entry on an endpoint, and no "call" entry until they are let in.
+    // Null when a reduced update has neither.
+    private fun waitsInLobby(endpoints: JSONObject): Boolean? {
+        val all =
+            endpoints
+                .keys()
+                .asSequence()
+                .mapNotNull(endpoints::optJSONObject)
+                .toList()
+        return when {
+            all.any { !it.isNull("call") } -> false
+            all.any { !it.isNull("lobby") } -> true
+            else -> null
+        }
     }
 
     private fun parseAcceptance(body: JSONObject): CallCallbackEvent.Acceptance? {

@@ -88,6 +88,7 @@ data class CallUiState(
     val activeRoute: AudioRoute = AudioRoute.EARPIECE,
     val availableRoutes: List<AudioRoute> = listOf(AudioRoute.EARPIECE, AudioRoute.SPEAKER),
     val participants: List<CallParticipant> = emptyList(),
+    val canAdmit: Boolean = false,
     val subscribedRemoteMids: Set<String> = emptySet(),
     val callStats: CallStats = CallStats(),
 )
@@ -116,6 +117,8 @@ class CallEngine
 
         private val _errors = Channel<String>(Channel.BUFFERED)
         val errors = _errors.receiveAsFlow()
+        private val _notices = Channel<String>(Channel.BUFFERED)
+        val notices = _notices.receiveAsFlow()
 
         // Active call session state
         @Volatile internal var notificationSession: String? = null
@@ -160,6 +163,8 @@ class CallEngine
         private var joinDeadline: Job? = null
 
         private var allowSlowRetry = false
+
+        @Volatile private var announceRejoin = false
 
         @Volatile private var mediaNetwork: Long? = null
 
@@ -422,6 +427,7 @@ class CallEngine
         ) {
             val retry = closePrevious != null
             allowSlowRetry = !retry
+            announceRejoin = retry
             retryMeeting = parsed
             mediaNetwork = api.validatedNetwork
             if (retry) muteState.toggleLocal()
@@ -771,6 +777,10 @@ class CallEngine
                 is CallCallbackEvent.ConversationUpdate -> {
                     event.body.optJSONObject("roster")?.let { updateRoster(it) }
                 }
+                CallCallbackEvent.AdmitFailed -> {
+                    Log.w(TAG, "Teams refused to admit")
+                    _errors.trySend(ADMIT_ERROR)
+                }
                 is CallCallbackEvent.CallEnded -> {
                     val reason = if (event.phrase.isNotBlank()) event.phrase else "Call ended"
                     finishCall(reason, callId)
@@ -835,6 +845,10 @@ class CallEngine
                 CallForegroundService.updateOngoing(context, notificationSession, activeTitle, "In call", connectedAt)
                 startKeepAlive(acc.keepAliveSeconds ?: 30L)
                 startStatsLogging()
+                if (announceRejoin) {
+                    announceRejoin = false
+                    _notices.trySend("You're back in the meeting. Your microphone and camera are off.")
+                }
 
                 val conv = activeConversation
                 val from = activeLocalParticipant
@@ -905,6 +919,24 @@ class CallEngine
         }
 
         // ─── In-call controls ────────────────────────────────────────
+
+        fun admit(mri: String) {
+            val callId = activeCallId ?: return
+            val conversation = activeConversation ?: return
+            val from = activeLocalParticipant ?: return
+            val callbacks = activeCallbacks ?: return
+            val person = rosterMap[mri]?.takeIf { it.inLobby } ?: return
+            val chainId = activeChainId
+            scope.launch {
+                try {
+                    signaling.admit(conversation, from, person, callbacks, chainId)
+                    Log.i(TAG, "Admit sent")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Admit failed", e)
+                    if (activeCallId == callId) _errors.trySend(ADMIT_ERROR)
+                }
+            }
+        }
 
         fun toggleMute() = setMute(null)
 
@@ -1145,12 +1177,24 @@ class CallEngine
                                 }
                             }
                             Log.w(TAG, "ICE restart unavailable: ${e.javaClass.simpleName}")
-                            if (!iceReady) _errors.trySend("Media reconnect failed. Please rejoin the call.")
+                            handleFailedRestart(id)
                         }
                     } finally {
                         if (restartAnswer === pending) restartAnswer = null
                     }
                 }
+        }
+
+        // The rollback suspends. A hangup or a fast rejoin can replace the call before this runs.
+        @Synchronized private fun handleFailedRestart(id: String) {
+            if (activeCallId != id || iceReady) return
+            // The Trouter socket can look connected for a while after the network is gone.
+            val online = api.currentSurl != null && (api.validatedNetwork != null || mediaNetwork == null)
+            when (afterFailedRestart(retryMeeting != null, online, allowSlowRetry)) {
+                FailedRestart.REJOIN -> rejoinStalledMeeting()
+                FailedRestart.RETRY_ONLINE -> health.deferRestart()
+                FailedRestart.ASK_USER -> _errors.trySend("Media reconnect failed. Please rejoin the call.")
+            }
         }
 
         fun setAppInBackground(inBackground: Boolean) {
@@ -1164,8 +1208,11 @@ class CallEngine
             stats: CallStats,
         ) {
             val check = probe ?: return
-            if (activeCallId != id || restartJob?.isActive == true) return
+            if (activeCallId != id) return
+            // On a new network, do not wait for an ICE restart that Teams may never answer.
             if (!iceReady) {
+                // The restart still uses the connection until its offer is ready. Closing it then can crash.
+                if (restartJob?.isActive == true && restartAnswer == null) return
                 if (api.currentSurl != null &&
                     retryMeeting != null &&
                     check.stalledOnNewNetwork(
@@ -1181,6 +1228,7 @@ class CallEngine
                 }
                 return
             }
+            if (restartJob?.isActive == true) return
             val result =
                 check.sample(
                     SystemClock.elapsedRealtime(),
@@ -1284,8 +1332,15 @@ class CallEngine
                     current = rosterMap,
                     body = body,
                     ownEndpointId = activeLocalParticipant?.endpointId,
+                    ownMri = activeLocalParticipant?.mri,
                 )
-            _uiState.value = _uiState.value.copy(participants = rosterMap.values.toList())
+            val canAdmit = activeConversation?.links?.containsKey(FlightProxySignaling.ADMIT_LINK) == true
+            _uiState.value = _uiState.value.copy(participants = rosterMap.values.toList(), canAdmit = canAdmit)
+            Log.d(
+                TAG,
+                "Roster: people=${rosterMap.size} waiting=${rosterMap.values.count { it.inLobby }} canAdmit=$canAdmit " +
+                    "cameras=${rosterMap.values.count { it.videoSourceId != null }} update=[${TrouterCallEventParser.rosterShape(body)}]",
+            )
             syncRemoteVideoSubscriptions()
 
             // EchoWatch: Echo Bot leaves after playing back the test recording — end call cleanly.
@@ -1396,6 +1451,7 @@ class CallEngine
             joinDeadline = null
             mediaNetwork = null
             retryMeeting = null
+            announceRejoin = false
             probe = null
             muteState.reset()
             keepAliveJob?.cancel()
@@ -1464,6 +1520,7 @@ class CallEngine
 
         private companion object {
             const val TAG = "CallEngine"
+            const val ADMIT_ERROR = "Couldn't let this person in. Please try again."
         }
     }
 

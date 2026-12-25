@@ -36,6 +36,13 @@ class RecoveryProbeTest {
         assertFalse(probe.stalledOnNewNetwork(1, 2, 50, mapOf("2" to 21L), frames.keys))
     }
 
+    @Test fun `a failed restart rejoins a meeting once and never asks while offline`() {
+        assertEquals(FailedRestart.REJOIN, afterFailedRestart(inMeeting = true, online = true, canRejoin = true))
+        assertEquals(FailedRestart.ASK_USER, afterFailedRestart(inMeeting = true, online = true, canRejoin = false))
+        assertEquals(FailedRestart.RETRY_ONLINE, afterFailedRestart(inMeeting = true, online = false, canRejoin = false))
+        assertEquals(FailedRestart.ASK_USER, afterFailedRestart(inMeeting = false, online = true, canRejoin = true))
+    }
+
     @Test fun `audio alone can confirm a previous stream but silence without history cannot`() {
         assertTrue(RecoveryProbe(5, emptyMap(), null).stalledOnNewNetwork(1, 2, 5, emptyMap(), emptySet()))
         assertFalse(RecoveryProbe(0, emptyMap(), null).stalledOnNewNetwork(1, 2, 0, emptyMap(), emptySet()))

@@ -152,6 +152,90 @@ class TrouterCallEventParserTest {
     }
 
     @Test
+    fun `someone waits in the lobby until an endpoint has a call`() {
+        fun roster(person: String) = JSONObject("""{"participants":{"8:guest":$person}}""")
+        val waiting =
+            TrouterCallEventParser.applyRosterUpdate(
+                emptyMap(),
+                roster("""{"state":"active","details":{"displayName":"Ana"},"endpoints":{"ep":{"lobby":{"mediaStreams":[]}}}}"""),
+            )
+        assertTrue(waiting.getValue("8:guest").inLobby)
+
+        val partial = TrouterCallEventParser.applyRosterUpdate(waiting, roster("""{"state":"active"}"""))
+        assertTrue(partial.getValue("8:guest").inLobby)
+        val noCall = roster("""{"state":"active","endpoints":{"ep":{"endpointState":{}}}}""")
+        assertTrue(TrouterCallEventParser.applyRosterUpdate(waiting, noCall).getValue("8:guest").inLobby)
+
+        val admitted =
+            TrouterCallEventParser.applyRosterUpdate(
+                partial,
+                roster("""{"state":"active","endpoints":{"ep":{"lobby":{},"call":{"mediaStreams":[]}}}}"""),
+            )
+        assertFalse(admitted.getValue("8:guest").inLobby)
+        assertEquals("Ana", admitted.getValue("8:guest").displayName)
+    }
+
+    @Test
+    fun `a reduced update keeps the camera and a full one can turn it off`() {
+        fun update(person: String) = JSONObject("""{"participants":{"8:guest":$person}}""")
+
+        fun camera(direction: String) =
+            update(
+                """{"state":"active","endpoints":{"ep":{"call":{"mediaStreams":[{"type":"video","sourceId":409,"direction":"$direction"}]}}}}""",
+            )
+        val on = TrouterCallEventParser.applyRosterUpdate(emptyMap(), camera("sendrecv"))
+        assertEquals(409L, on.getValue("8:guest").videoSourceId)
+
+        for (reduced in listOf("""{"state":"active"}""", """{"state":"active","endpoints":{"ep":{"endpointState":{}}}}""")) {
+            val kept = TrouterCallEventParser.applyRosterUpdate(on, update(reduced))
+            assertEquals(409L, kept.getValue("8:guest").videoSourceId)
+        }
+
+        val lobby = update("""{"state":"active","endpoints":{"ep":{"lobby":{}}}}""")
+        assertEquals(null, TrouterCallEventParser.applyRosterUpdate(on, lobby).getValue("8:guest").videoSourceId)
+
+        val off = TrouterCallEventParser.applyRosterUpdate(on, camera("recvonly"))
+        assertEquals(null, off.getValue("8:guest").videoSourceId)
+    }
+
+    @Test
+    fun `an old session of ours shows no camera but can still share a screen`() {
+        fun stream(
+            type: String,
+            id: Int,
+        ) = """{"type":"$type","sourceId":$id,"direction":"sendrecv"}"""
+
+        fun person(vararg streams: String) =
+            """{"state":"active","endpoints":{"old":{"call":{"mediaStreams":[${streams.joinToString()}]}}}}"""
+        val mine = person(stream("video", 2278), stream("applicationsharing-video", 2279))
+        val body = JSONObject("""{"participants":{"8:me":$mine,"8:guest":${person(stream("video", 409))}}}""")
+
+        val roster = TrouterCallEventParser.applyRosterUpdate(emptyMap(), body, ownEndpointId = "new", ownMri = "8:me")
+        assertEquals(null, roster.getValue("8:me").videoSourceId)
+        assertEquals(2279L, roster.getValue("8:me").screenSourceId)
+        assertEquals(409L, roster.getValue("8:guest").videoSourceId)
+    }
+
+    @Test
+    fun `admit names the person and both callbacks`() {
+        val from = LocalParticipant(mri = "8:orgid:me", displayName = "Me", endpointId = "ep", participantId = "p")
+        val body =
+            FlightProxySignaling.buildAdmitBody(
+                from,
+                CallParticipant("8:guest", "Ana"),
+                CallbackLinks("https://trouter.example/x", "call-1"),
+            )
+        val people = body.getJSONObject("participants")
+        assertEquals("8:orgid:me", people.getJSONObject("from").getString("id"))
+        val to = people.getJSONArray("to").getJSONObject(0)
+        assertEquals("8:guest", to.getString("id"))
+        assertEquals("Ana", to.getString("displayName"))
+        assertTrue("admitParticipantSuccess" in body.getJSONObject("links").getString("admitSuccess"))
+        val failure = body.getJSONObject("links").getString("admitFailure")
+        assertEquals("call-1" to CallCallbackEvent.AdmitFailed, TrouterCallEventParser.classifyCallback(failure, JSONObject()))
+    }
+
+    @Test
     fun `routedUrl proxies skype backend hosts through flightproxy and rejects untrusted hosts`() {
         assertEquals(
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/eu.cc.skype.com/v1/call/123?a=1",

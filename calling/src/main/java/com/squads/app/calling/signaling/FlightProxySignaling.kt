@@ -292,6 +292,17 @@ class FlightProxySignaling
             postJson(url, body, chainId)
         }
 
+        suspend fun admit(
+            conversation: SignalingConversation,
+            from: LocalParticipant,
+            person: CallParticipant,
+            callbacks: CallbackLinks,
+            chainId: String,
+        ) {
+            val url = requireNotNull(conversation.links[ADMIT_LINK]) { "No admit link" }
+            postJson(url, buildAdmitBody(from, person, callbacks), chainId)
+        }
+
         suspend fun sendAcceptanceAck(
             ackUrl: String,
             callbacks: CallbackLinks,
@@ -609,6 +620,7 @@ class FlightProxySignaling
         companion object {
             const val EPCONV_URL = "https://api-emea.flightproxy.teams.microsoft.com/api/v2/epconv"
             const val ECHO_BOT_MRI = "28:cf28171e-fcfd-47e4-a1d6-79460b0b3ca0"
+            const val ADMIT_LINK = "admit"
             private const val FLIGHTPROXY_EP = "https://api.flightproxy.teams.microsoft.com/api/v2/ep"
             private const val SDP_CONTENT_TYPE = "application/sdp-ngc-1.0"
             private const val ENDPOINT_CAPABILITIES = 73463L
@@ -654,6 +666,24 @@ class FlightProxySignaling
                     "controlVideoStreaming",
                     "updateMediaDescriptions",
                 )
+
+            internal fun buildAdmitBody(
+                from: LocalParticipant,
+                person: CallParticipant,
+                callbacks: CallbackLinks,
+            ): JSONObject =
+                JSONObject()
+                    .put(
+                        "participants",
+                        JSONObject()
+                            .put("from", from.toJson())
+                            .put("to", JSONArray().put(JSONObject().put("id", person.mri).put("displayName", person.displayName))),
+                    ).put(
+                        "links",
+                        JSONObject()
+                            .put("admitSuccess", callbacks.conversation("admitParticipantSuccess"))
+                            .put("admitFailure", callbacks.conversation("admitParticipantFailure")),
+                    ).put("debugContent", JSONObject().put("causeId", UUID.randomUUID().toString()))
 
             /** Routes `*.skype.com` backend links through `api.flightproxy.teams.microsoft.com/api/v2/ep/`. */
             internal fun routedUrl(url: String): String {

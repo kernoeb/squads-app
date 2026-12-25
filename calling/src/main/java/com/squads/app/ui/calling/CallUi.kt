@@ -2,6 +2,7 @@ package com.squads.app.ui.calling
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -27,8 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BluetoothAudio
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -167,6 +171,10 @@ fun CallOverlayHost(
     LaunchedEffect(callViewModel) {
         callViewModel.errors.collect { error -> failure = error }
     }
+    val noticeContext = LocalContext.current
+    LaunchedEffect(callViewModel) {
+        callViewModel.notices.collect { Toast.makeText(noticeContext, it, Toast.LENGTH_LONG).show() }
+    }
     failure?.let { message ->
         AlertDialog(
             onDismissRequest = { failure = null },
@@ -215,6 +223,7 @@ fun CallOverlayHost(
                     onSwitchCamera = { callViewModel.switchCamera() },
                     onSelectRoute = { callViewModel.selectAudioRoute(it) },
                     onHangUp = { callViewModel.hangUp() },
+                    onAdmit = { callViewModel.admit(it) },
                 )
             }
             if (state.isNearEar && !state.isCameraOn && phase !is CallPhase.Ended) {
@@ -330,6 +339,7 @@ private fun ActiveCallScreen(
     onSwitchCamera: () -> Unit,
     onSelectRoute: (AudioRoute) -> Unit,
     onHangUp: () -> Unit,
+    onAdmit: (String) -> Unit,
 ) {
     val phase = state.phase
     val title =
@@ -652,12 +662,26 @@ private fun ActiveCallScreen(
                     Spacer(Modifier.height(88.dp))
                 }
             }
+
+            val waiting = state.participants.filter { it.inLobby }
+            if (state.canAdmit && waiting.isNotEmpty() && phase is CallPhase.Connected) {
+                LobbyBanner(
+                    waiting = waiting,
+                    onAdmit = onAdmit,
+                    onView = { showParticipants = true },
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 72.dp, start = 24.dp, end = 24.dp),
+                )
+            }
         }
     }
 
     if (showParticipants) {
         ModalBottomSheet(onDismissRequest = { showParticipants = false }) {
-            ParticipantsSheet(state.participants)
+            ParticipantsSheet(state.participants, state.canAdmit, onAdmit)
         }
     }
 
@@ -779,15 +803,49 @@ private fun CallControlButton(
 }
 
 @Composable
-private fun ParticipantsSheet(participants: List<CallParticipant>) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+private fun LobbyBanner(
+    waiting: List<CallParticipant>,
+    onAdmit: (String) -> Unit,
+    onView: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val single = waiting.singleOrNull()
+    Surface(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = CALL_SURFACE, contentColor = Color.White) {
+        Row(modifier = Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (single != null) "${single.displayName} is in the lobby" else "${waiting.size} people are in the lobby",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { if (single != null) onAdmit(single.mri) else onView() }) {
+                Text(if (single != null) "Admit" else "View", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParticipantsSheet(
+    participants: List<CallParticipant>,
+    canAdmit: Boolean,
+    onAdmit: (String) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
         Text(
             "Participants (${participants.size})",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(12.dp))
-        participants.forEach { p ->
+        participants.sortedByDescending { it.inLobby }.forEach { p ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -800,7 +858,9 @@ private fun ParticipantsSheet(participants: List<CallParticipant>) {
                         Text("In lobby", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                if (p.isMuted) {
+                if (p.inLobby && canAdmit) {
+                    Button(onClick = { onAdmit(p.mri) }) { Text("Admit") }
+                } else if (p.isMuted) {
                     Icon(
                         Icons.Default.MicOff,
                         contentDescription = "Muted",

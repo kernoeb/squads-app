@@ -19,6 +19,7 @@ class CallViewModel
         val remoteVideoStreams = callEngine.remoteVideoStreams
         val eglContext get() = callEngine.eglContext
         val errors = callEngine.errors
+        val notices = callEngine.notices
 
         fun startEchoTestCall() = callEngine.startEchoTestCall()
 
@@ -37,6 +38,8 @@ class CallViewModel
         fun acceptIncoming() = callEngine.acceptIncoming()
 
         fun declineIncoming() = callEngine.declineIncoming()
+
+        fun admit(mri: String) = callEngine.admit(mri)
 
         fun toggleMute() = callEngine.toggleMute()
 
