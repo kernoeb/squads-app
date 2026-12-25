@@ -149,10 +149,16 @@ fun CallButtons(
 fun JoinMeeting(
     url: String?,
     title: String,
+    onJoin: () -> Unit,
 ): Boolean {
     if (url == null || MeetingUrlParser.parse(url) == null) return false
     val vm: CallViewModel = hiltViewModel()
     val mic = rememberAudioPermissionRunner()
-    Button(onClick = { mic { vm.joinMeeting(url, title) } }) { Text("Join meeting") }
+    Button(onClick = {
+        mic {
+            vm.joinMeeting(url, title)
+            onJoin()
+        }
+    }) { Text("Join meeting") }
     return true
 }

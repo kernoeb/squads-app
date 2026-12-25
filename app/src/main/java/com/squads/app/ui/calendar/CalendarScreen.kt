@@ -201,6 +201,7 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                     event = event,
                     isResponding = isResponding,
                     onRespond = { response -> viewModel.respondToEvent(event, response) },
+                    onJoin = { viewModel.dismissEvent() },
                 )
                 SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
             }
@@ -310,6 +311,7 @@ private fun EventDetailSheet(
     event: CalendarEvent,
     isResponding: Boolean = false,
     onRespond: (EventResponse) -> Unit = {},
+    onJoin: () -> Unit = {},
 ) {
     Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
         Text(
@@ -323,7 +325,7 @@ private fun EventDetailSheet(
         DetailRow(painterResource(R.drawable.ic_clock), "${event.startTime.toTimeString()} - ${event.endTime.toTimeString()}")
         if (event.location != null) DetailRow(painterResource(R.drawable.ic_map_pin), event.location)
         if (event.isOnlineMeeting &&
-            !com.squads.app.JoinMeeting(event.meetingUrl, event.subject)
+            !com.squads.app.JoinMeeting(event.meetingUrl, event.subject, onJoin)
         ) {
             DetailRow(painterResource(R.drawable.ic_video), "Join online meeting")
         }

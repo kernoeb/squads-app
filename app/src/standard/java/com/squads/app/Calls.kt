@@ -41,4 +41,5 @@ fun CallButtons(
 fun JoinMeeting(
     url: String?,
     title: String,
+    onJoin: () -> Unit,
 ) = false
