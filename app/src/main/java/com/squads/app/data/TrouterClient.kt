@@ -1,6 +1,5 @@
 package com.squads.app.data
 
-import android.os.SystemClock
 import android.util.Log
 import com.squads.app.auth.AuthManager
 import kotlinx.coroutines.CancellationException
@@ -14,7 +13,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,7 +109,6 @@ class TrouterClient
         @Volatile
         private var backgroundMode = false
 
-        @Volatile private var lastInboundMs = 0L
         private var reconnectJob: Job? = null
         private var heartbeatJob: Job? = null
         private var registrarRenewalJob: Job? = null
@@ -135,36 +132,10 @@ class TrouterClient
             reconnectUrl = null
             backoffMs = 1000L
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val owner = requireNotNull(scope)
-            val routes = networkMonitor.validatedRoute
-            val initialRoute = routes.value
-            owner.launch {
-                var lastValidated = initialRoute
-                routes.collectLatest { route ->
-                    if (route == null) return@collectLatest
-                    delay(750L)
-                    synchronized(this@TrouterClient) {
-                        if (scope !== owner || routes.value != route) return@synchronized
-                        // Brief revalidation of the same network need not tear down a healthy socket.
-                        val previous = lastValidated
-                        lastValidated = route
-                        if (ws != null && (previous == null || (previous == route && _isConnected.value))) return@synchronized
-                        reconnectJob?.cancel()
-                        reconnectJob = null
-                        val stale = ws
-                        handleDisconnect(shouldReconnect = false)
-                        stale?.cancel()
-                        reconnectUrl = null
-                        backoffMs = 1000L
-                        Log.d(TAG, "Validated default route changed; reconnecting")
-                        connect()
-                    }
-                }
-            }
-            if (networkMonitor.isOnline.value) connect() else scheduleReconnect()
+            connect()
         }
 
-        // A user-initiated call should not wait behind a background DNS retry.
+        // A call the user starts should not wait for the next background retry.
         @Synchronized
         internal fun connectForCall() {
             if (scope == null) {
@@ -278,7 +249,6 @@ class TrouterClient
             ): Unit =
                 synchronized(this@TrouterClient) {
                     if (ws !== webSocket) return@synchronized
-                    lastInboundMs = SystemClock.elapsedRealtime()
                     when {
                         // Server connected → authenticate
                         text.startsWith("1::") -> authenticate(webSocket)
@@ -449,15 +419,10 @@ class TrouterClient
             heartbeatJob =
                 scope?.launch {
                     while (true) {
-                        delay(heartbeatDelay(backgroundMode, SystemClock.elapsedRealtime() - lastInboundMs))
-                        if (ws !== webSocket) return@launch
+                        delay(if (backgroundMode) 45_000L else 25_000L)
                         try {
-                            if (!webSocket.send("2::")) {
-                                dropAndReconnect(webSocket)
-                                return@launch
-                            }
+                            webSocket.send("2::")
                         } catch (_: Exception) {
-                            dropAndReconnect(webSocket)
                             break
                         }
                     }
