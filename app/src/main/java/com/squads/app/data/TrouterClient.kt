@@ -37,6 +37,7 @@ import javax.inject.Singleton
 private const val TAG = "Trouter"
 private const val REGISTRAR_RENEW_INTERVAL_MS = 45 * 60 * 1000L
 private const val HANDSHAKE_TIMEOUT_MS = 60_000L
+private const val PING_INTERVAL_S = 45L
 
 @Singleton
 class TrouterClient
@@ -122,9 +123,9 @@ class TrouterClient
         private val wsClient: OkHttpClient by lazy {
             OkHttpClient
                 .Builder()
-                // OkHttp checks WebSocket pong independently of Socket.IO application traffic.
-                .pingInterval(45, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
+                // Without a read timeout, only a missing pong shows that the connection is dead.
+                .pingInterval(PING_INTERVAL_S, TimeUnit.SECONDS)
                 .build()
         }
 
