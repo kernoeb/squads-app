@@ -29,7 +29,7 @@ import com.squads.app.data.TrouterClient
 import com.squads.app.data.graphProfilePhotoUrl
 import com.squads.app.ui.calling.CallOverlayHost
 import com.squads.app.ui.calling.LocalCallAvatar
-import com.squads.app.ui.calling.rememberAudioPermissionRunner
+import com.squads.app.ui.calling.rememberCallPermissionRunner
 import com.squads.app.ui.calling.rememberCameraPermissionRunner
 import com.squads.app.ui.components.Avatar
 import com.squads.app.viewmodel.CallViewModel
@@ -155,7 +155,7 @@ fun CallButtons(
     chat: String,
 ) {
     val vm: CallViewModel = hiltViewModel()
-    val mic = rememberAudioPermissionRunner()
+    val mic = rememberCallPermissionRunner()
     val camera = rememberCameraPermissionRunner()
     IconButton(onClick = { mic { vm.callUser(peer, title, chat) } }) { Icon(painterResource(R.drawable.ic_phone), "Audio call") }
     IconButton(onClick = {
@@ -173,7 +173,7 @@ fun JoinMeeting(
     val vm: CallViewModel = hiltViewModel()
     // The calendar is always the home organization's, but a call uses the identity of the active one.
     if (vm.isGuest) return false
-    val mic = rememberAudioPermissionRunner()
+    val mic = rememberCallPermissionRunner()
     Button(onClick = {
         mic {
             vm.joinMeeting(url, title)

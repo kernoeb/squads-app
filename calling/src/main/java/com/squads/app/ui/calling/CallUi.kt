@@ -2,6 +2,7 @@ package com.squads.app.ui.calling
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -95,14 +96,17 @@ private val CALL_AMBER = Color(0xFFFFB900)
 private val CALL_RED = Color(0xFFD13438)
 
 @Composable
-fun rememberPermissionRunner(permission: String): (action: () -> Unit) -> Unit {
+fun rememberPermissionRunner(
+    permission: String,
+    required: Boolean = true,
+): (action: () -> Unit) -> Unit {
     val context = LocalContext.current
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val action = pendingAction
             pendingAction = null
-            if (granted) action?.invoke()
+            if (granted || !required) action?.invoke()
         }
     return remember(context, launcher, permission) {
         { action ->
@@ -119,6 +123,15 @@ fun rememberPermissionRunner(permission: String): (action: () -> Unit) -> Unit {
 
 @Composable
 fun rememberAudioPermissionRunner(): (action: () -> Unit) -> Unit = rememberPermissionRunner(Manifest.permission.RECORD_AUDIO)
+
+/** Asks for the microphone, then for notifications: an incoming call rings through one. A call can start without them. */
+@Composable
+fun rememberCallPermissionRunner(): (action: () -> Unit) -> Unit {
+    val microphone = rememberAudioPermissionRunner()
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return microphone
+    val notifications = rememberPermissionRunner(Manifest.permission.POST_NOTIFICATIONS, required = false)
+    return remember(microphone, notifications) { { action -> microphone { notifications(action) } } }
+}
 
 @Composable
 fun rememberCameraPermissionRunner(): (action: () -> Unit) -> Unit = rememberPermissionRunner(Manifest.permission.CAMERA)

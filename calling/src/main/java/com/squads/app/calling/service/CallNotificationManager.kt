@@ -11,6 +11,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import com.squads.app.calls.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -119,7 +120,7 @@ class CallNotificationManager
                     .build()
             return NotificationCompat
                 .Builder(context, CHANNEL_INCOMING)
-                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setSmallIcon(R.drawable.ic_call_phone_call)
                 .setContentTitle(callerName)
                 .setContentText(subtitle)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -171,7 +172,7 @@ class CallNotificationManager
                     .build()
             return NotificationCompat
                 .Builder(context, CHANNEL_ONGOING)
-                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setSmallIcon(R.drawable.ic_call_phone_call)
                 .setContentTitle(title)
                 .setContentText(statusText)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -181,13 +182,13 @@ class CallNotificationManager
                 .apply {
                     if (connectedAtMs != null) {
                         addAction(
-                            android.R.drawable.ic_btn_speak_now,
+                            if (muted) R.drawable.ic_call_microphone_off else R.drawable.ic_call_microphone,
                             if (muted) "Unmute" else "Mute",
                             control(if (muted) ACTION_UNMUTE else ACTION_MUTE),
                         )
                         if (canSwitch) {
                             addAction(
-                                android.R.drawable.ic_lock_silent_mode_off,
+                                if (speaker) R.drawable.ic_call_phone else R.drawable.ic_call_volume,
                                 if (speaker) "Earpiece" else "Speaker",
                                 control(if (speaker) ACTION_EARPIECE else ACTION_SPEAKER),
                             )
