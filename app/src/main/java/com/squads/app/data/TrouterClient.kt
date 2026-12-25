@@ -35,6 +35,7 @@ import javax.inject.Singleton
 private const val TAG = "Trouter"
 private const val REGISTRAR_RENEW_INTERVAL_MS = 45 * 60 * 1000L
 private const val HANDSHAKE_TIMEOUT_MS = 60_000L
+private const val PING_INTERVAL_S = 45L
 
 @Singleton
 class TrouterClient
@@ -116,6 +117,8 @@ class TrouterClient
             OkHttpClient
                 .Builder()
                 .readTimeout(0, TimeUnit.MILLISECONDS)
+                // Without a read timeout, only a missing pong shows that the connection is dead.
+                .pingInterval(PING_INTERVAL_S, TimeUnit.SECONDS)
                 .build()
         }
 
