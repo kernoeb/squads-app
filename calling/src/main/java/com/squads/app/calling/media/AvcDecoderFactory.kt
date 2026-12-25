@@ -12,6 +12,7 @@ import org.webrtc.VideoDecoder
 import org.webrtc.VideoDecoderFactory
 import org.webrtc.platformDecoderFactory
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 internal class AvcDecoderFactory(
     private val egl: EglBase.Context,
@@ -66,6 +67,8 @@ internal class AvcDecoderFactory(
                     Log.i("WebRtcCall", "AVC output: $mode")
                 }
             },
+            onDrain = { done -> Log.d("WebRtcCall", "Quality change: all pictures shown=$done") },
+            retire = { close -> thread(name = "AvcRelease") { close() } },
         )
     }
 }

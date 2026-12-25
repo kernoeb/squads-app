@@ -1,5 +1,6 @@
 package com.squads.app.ui.calling
 
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -47,7 +48,8 @@ fun VideoRendererView(
                         ) = Unit
                     },
                 )
-                setEnableHardwareScaler(true)
+                // The hardware scaler resizes the surface with each video size, which shows as a brief zoom.
+                setEnableHardwareScaler(false)
                 setZOrderMediaOverlay(zOrderMediaOverlay)
             }
         }
@@ -62,9 +64,14 @@ fun VideoRendererView(
     DisposableEffect(renderer, track, mirror, scalingType) {
         renderer.setMirror(mirror)
         renderer.setScalingType(scalingType)
-        track.addSink(renderer)
+        val reshaping = if (scalingType == RendererCommon.ScalingType.SCALE_ASPECT_FIT) ReshapingSink(renderer) else null
+        reshaping?.let(renderer.holder::addCallback)
+        val sink = reshaping ?: renderer
+        track.addSink(sink)
         onDispose {
-            runCatching { track.removeSink(renderer) }
+            runCatching { track.removeSink(sink) }
+            reshaping?.let(renderer.holder::removeCallback)
+            reshaping?.close()
         }
     }
 
@@ -72,7 +79,8 @@ fun VideoRendererView(
     key(renderer) {
         AndroidView(
             factory = { renderer },
-            modifier = modifier,
+            // The renderer crops the video to its own shape, so to show all of it the view must take the video's shape.
+            modifier = if (scalingType == RendererCommon.ScalingType.SCALE_ASPECT_FIT) modifier.wrapContentSize() else modifier,
         )
     }
 }

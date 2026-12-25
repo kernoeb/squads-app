@@ -479,6 +479,8 @@ class WebRtcCallManager
                     _localVideo.value = vTrack
 
                     val pc = peerConnection
+                    // WebRTC starts near 300 kbit/s, which keeps the picture small for many seconds.
+                    if (pc?.setBitrate(null, CAMERA_START_BITRATE_BPS, null) == false) Log.w(TAG, "setBitrate refused")
                     val sender = findCameraSender(pc)
                     val attached =
                         if (sender != null) {
@@ -680,6 +682,25 @@ class WebRtcCallManager
                         else -> CallQuality.GOOD
                     }
 
+                report.statsMap.values.filter { it.members["kind"] == "video" }.forEach { s ->
+                    val m = s.members
+                    if (s.type == "outbound-rtp" && m["framesEncoded"] != null) {
+                        Log.d(
+                            TAG,
+                            "Video out: ${m["frameWidth"]}x${m["frameHeight"]} fps=${m["framesPerSecond"]} target=${m["targetBitrate"]} " +
+                                "limit=${m["qualityLimitationReason"]} encoded=${m["framesEncoded"]} pli=${m["pliCount"]}",
+                        )
+                    } else if (s.type == "inbound-rtp" && m["framesDecoded"] != null) {
+                        Log.d(
+                            TAG,
+                            "Video in: ${m["frameWidth"]}x${m["frameHeight"]} fps=${m["framesPerSecond"]} " +
+                                "freezes=${m["freezeCount"]} frozenSec=${m["totalFreezesDuration"]} lost=${m["packetsLost"]} " +
+                                "dropped=${m["framesDropped"]} keys=${m["keyFramesDecoded"]} jitter=${m["jitter"]} " +
+                                "bufferSec=${m["jitterBufferDelay"]}/${m["jitterBufferEmittedCount"]} pli=${m["pliCount"]}",
+                        )
+                    }
+                }
+
                 val outgoingBps = (activePair?.members?.get("availableOutgoingBitrate") as? Number)?.toLong()
                 adaptVideo(sourceAtRequest, cameraQuality(quality, outgoingBps))
                 onStats(
@@ -783,10 +804,12 @@ class WebRtcCallManager
             const val TAG = "WebRtcCall"
             const val ICE_GATHER_TIMEOUT_MS = 2_500L
             const val REMOTE_VIDEO_SLOTS = 4
+
             const val CAMERA_WIDTH = 1280
             const val CAMERA_HEIGHT = 720
             const val CAMERA_FPS = 30
-            const val CAMERA_MAX_BITRATE_BPS = 1_200_000
+            const val CAMERA_MAX_BITRATE_BPS = 2_500_000
+            const val CAMERA_START_BITRATE_BPS = 1_000_000
             const val CAMERA_MIN_BITRATE_BPS = 150_000
         }
     }

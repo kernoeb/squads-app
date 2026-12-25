@@ -3,6 +3,13 @@ package com.squads.app.calling.media
 import org.webrtc.EncodedImage
 import org.webrtc.VideoCodecStatus
 import org.webrtc.VideoDecoder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+private const val DRAIN_MS = 60L
+private const val CLOSE_MS = 300L
 
 /** One instance per incoming AVC stream. WebRTC serializes decode and release on its decoder thread. */
 internal class SwitchingAvcDecoder(
@@ -10,7 +17,16 @@ internal class SwitchingAvcDecoder(
     private val create: (Boolean) -> VideoDecoder?,
     private val now: () -> Long,
     private val report: (String?) -> Unit,
+    private val onDrain: (Boolean) -> Unit = {},
+    private val retire: (() -> Unit) -> Unit = { it() },
 ) : VideoDecoder {
+    private val outputLock = ReentrantLock()
+    private val outputArrived = outputLock.newCondition()
+    private var lastSubmittedUs = -1L
+    private var lastOutputUs = -1L
+
+    // Only the current decoder may output. A retired one can still be closing on another thread.
+    private var generation = 0
     private val defaultInfo = VideoDecoder.DecodeInfo(false, 0)
     private var settings: VideoDecoder.Settings? = null
     private var callback: VideoDecoder.Callback? = null
@@ -43,7 +59,11 @@ internal class SwitchingAvcDecoder(
         if (frame == null) return VideoCodecStatus.ERR_PARAMETER
         val config = settings ?: return VideoCodecStatus.UNINITIALIZED
         val key = frame.frameType == EncodedImage.FrameType.VideoFrameKey
+        var resized = false
         if (frame.encodedWidth > 0 && frame.encodedHeight > 0) {
+            // Left alone, WebRTC closes the codec first: it loses pictures and stops the video for 100 ms.
+            resized = key && decoder != null && (frame.encodedWidth != width || frame.encodedHeight != height)
+            if (resized) drain()
             updateSize(frame.encodedWidth, frame.encodedHeight)
         } else if (width == 0) {
             updateSize(config.width, config.height)
@@ -51,9 +71,13 @@ internal class SwitchingAvcDecoder(
         val wantHardware = supported && now() >= retryAt
         // Never feed a delta frame to a fresh decoder or to unsupported hardware.
         if (!key && (decoder == null || (hardware && !supported))) return VideoCodecStatus.ERROR
-        if (key && (decoder == null || hardware != wantHardware)) {
-            closeDecoder()
-            if (wantHardware && !open(true, config)) retryAt = now() + 15_000
+        if (key && (decoder == null || resized || hardware != wantHardware)) {
+            val closed = retireDecoder()
+            if (wantHardware && !open(true, config)) {
+                // Some phones cannot run both codecs at once. Try again when the old one is closed.
+                val reopened = closed?.await(CLOSE_MS, TimeUnit.MILLISECONDS) == true && open(true, config)
+                if (!reopened) retryAt = now() + 15_000
+            }
             if (decoder == null && !open(false, config)) return VideoCodecStatus.ERROR
         }
         val position = frame.buffer.position()
@@ -81,12 +105,26 @@ internal class SwitchingAvcDecoder(
     private fun submit(
         frame: EncodedImage,
         info: VideoDecoder.DecodeInfo,
-    ): VideoCodecStatus =
-        try {
-            decoder?.decode(frame, info) ?: VideoCodecStatus.UNINITIALIZED
-        } catch (_: RuntimeException) {
-            VideoCodecStatus.ERROR
-        }
+    ): VideoCodecStatus {
+        val status =
+            try {
+                decoder?.decode(frame, info) ?: VideoCodecStatus.UNINITIALIZED
+            } catch (_: RuntimeException) {
+                VideoCodecStatus.ERROR
+            }
+        if (status == VideoCodecStatus.OK) outputLock.withLock { lastSubmittedUs = frame.captureTimeNs / 1000 }
+        return status
+    }
+
+    private fun drain() {
+        val done =
+            outputLock.withLock {
+                var left = TimeUnit.MILLISECONDS.toNanos(DRAIN_MS)
+                while (lastOutputUs < lastSubmittedUs && left > 0) left = outputArrived.awaitNanos(left)
+                lastOutputUs >= lastSubmittedUs
+            }
+        onDrain(done)
+    }
 
     private fun open(
         hw: Boolean,
@@ -95,14 +133,25 @@ internal class SwitchingAvcDecoder(
         val output = callback ?: return false
         val next = runCatching { create(hw) }.getOrNull() ?: return false
         var first = true
+        var mine = 0
+        outputLock.withLock {
+            mine = ++generation
+            lastSubmittedUs = -1L
+            lastOutputUs = -1L
+        }
         val status =
             runCatching {
                 next.initDecode(VideoDecoder.Settings(config.numberOfCores, width, height)) { frame, time, qp ->
-                    if (first) {
-                        first = false
-                        report(if (hw) "HW" else "SW")
+                    outputLock.withLock {
+                        if (generation != mine) return@initDecode
+                        if (first) {
+                            first = false
+                            report(if (hw) "HW" else "SW")
+                        }
+                        output.onDecodedFrame(frame, time, qp)
+                        lastOutputUs = maxOf(lastOutputUs, frame.timestampNs / 1000)
+                        outputArrived.signalAll()
                     }
-                    output.onDecodedFrame(frame, time, qp)
                 }
             }.getOrNull()
         if (status != VideoCodecStatus.OK) {
@@ -118,9 +167,23 @@ internal class SwitchingAvcDecoder(
         return true
     }
 
+    private fun retireDecoder(): CountDownLatch? {
+        val old = decoder ?: return null
+        val closed = CountDownLatch(1)
+        decoder = null
+        outputLock.withLock { generation++ }
+        report(null)
+        retire {
+            runCatching { old.release() }
+            closed.countDown()
+        }
+        return closed
+    }
+
     private fun closeDecoder(): VideoCodecStatus {
         val old = decoder ?: return VideoCodecStatus.OK
         decoder = null
+        outputLock.withLock { generation++ }
         val result = runCatching { old.release() }.getOrDefault(VideoCodecStatus.ERROR)
         report(null)
         return result
