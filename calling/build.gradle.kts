@@ -38,7 +38,6 @@ android {
 dependencies {
     implementation("androidx.core:core-telecom:1.1.0")
     implementation("io.getstream:stream-webrtc-android:1.3.10")
-    implementation("androidx.compose.material:material-icons-extended")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,21 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.BluetoothAudio
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Headset
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.PhoneInTalk
-import androidx.compose.material.icons.filled.ScreenShare
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,10 +61,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -91,6 +77,7 @@ import com.squads.app.calling.media.CallQuality
 import com.squads.app.calling.media.CallStats
 import com.squads.app.calling.media.RemoteVideoStream
 import com.squads.app.calling.signaling.CallParticipant
+import com.squads.app.calls.R
 import com.squads.app.viewmodel.CallViewModel
 import kotlinx.coroutines.delay
 import org.webrtc.EglBase
@@ -302,7 +289,7 @@ private fun IncomingCallOverlay(
                         shape = CircleShape,
                         modifier = Modifier.size(68.dp),
                     ) {
-                        Icon(Icons.Default.CallEnd, contentDescription = "Decline", modifier = Modifier.size(30.dp))
+                        Icon(painterResource(R.drawable.ic_call_phone_off), contentDescription = "Decline", modifier = Modifier.size(30.dp))
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("Decline", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
@@ -316,7 +303,7 @@ private fun IncomingCallOverlay(
                         shape = CircleShape,
                         modifier = Modifier.size(68.dp),
                     ) {
-                        Icon(Icons.Default.Call, contentDescription = "Answer", modifier = Modifier.size(30.dp))
+                        Icon(painterResource(R.drawable.ic_call_phone), contentDescription = "Answer", modifier = Modifier.size(30.dp))
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("Answer", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
@@ -504,7 +491,11 @@ private fun ActiveCallScreen(
                         ) {
                             if (phase !is CallPhase.Ended) {
                                 IconButton(onClick = onMinimize) {
-                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Minimize", tint = Color.White)
+                                    Icon(
+                                        painterResource(R.drawable.ic_call_chevron_down),
+                                        contentDescription = "Minimize",
+                                        tint = Color.White,
+                                    )
                                 }
                             } else {
                                 Spacer(Modifier.size(48.dp))
@@ -526,7 +517,7 @@ private fun ActiveCallScreen(
                             ) {
                                 if (activeScreenShare != null) {
                                     Icon(
-                                        Icons.Default.ScreenShare,
+                                        painterResource(R.drawable.ic_call_screen_share),
                                         contentDescription = null,
                                         tint = qualityColor,
                                         modifier = Modifier.size(16.dp),
@@ -548,12 +539,20 @@ private fun ActiveCallScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (state.isCameraOn) {
                                     IconButton(onClick = onSwitchCamera) {
-                                        Icon(Icons.Default.Cameraswitch, contentDescription = "Switch camera", tint = Color.White)
+                                        Icon(
+                                            painterResource(R.drawable.ic_call_camera_rotate),
+                                            contentDescription = "Switch camera",
+                                            tint = Color.White,
+                                        )
                                     }
                                 }
                                 if (state.participants.isNotEmpty()) {
                                     IconButton(onClick = { showParticipants = true }) {
-                                        Icon(Icons.Default.Group, contentDescription = "Participants", tint = Color.White)
+                                        Icon(
+                                            painterResource(R.drawable.ic_call_users),
+                                            contentDescription = "Participants",
+                                            tint = Color.White,
+                                        )
                                     }
                                 } else if (!state.isCameraOn) {
                                     Spacer(Modifier.size(48.dp))
@@ -615,14 +614,14 @@ private fun ActiveCallScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CallControlButton(
-                            icon = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                            icon = if (state.isMuted) R.drawable.ic_call_microphone_off else R.drawable.ic_call_microphone,
                             label = if (state.isMuted) "Unmute" else "Mute",
                             highlighted = state.isMuted,
                             onClick = onToggleMute,
                         )
 
                         CallControlButton(
-                            icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            icon = if (state.isCameraOn) R.drawable.ic_call_video else R.drawable.ic_call_video_off,
                             label = if (state.isCameraOn) "Camera" else "Camera off",
                             highlighted = state.isCameraOn,
                             onClick = onToggleCamera,
@@ -651,7 +650,11 @@ private fun ActiveCallScreen(
                                 shape = CircleShape,
                                 modifier = Modifier.size(60.dp),
                             ) {
-                                Icon(Icons.Default.CallEnd, contentDescription = "End call", modifier = Modifier.size(26.dp))
+                                Icon(
+                                    painterResource(R.drawable.ic_call_phone_off),
+                                    contentDescription = "End call",
+                                    modifier = Modifier.size(26.dp),
+                                )
                             }
                             Spacer(Modifier.height(8.dp))
                             Text("End", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
@@ -702,7 +705,7 @@ private fun ActiveCallScreen(
                                     }.padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(routeIcon(route), contentDescription = null)
+                            Icon(painterResource(routeIcon(route)), contentDescription = null)
                             Spacer(Modifier.width(12.dp))
                             Text(
                                 route.displayName,
@@ -752,7 +755,7 @@ private fun ActiveCallBanner(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.PhoneInTalk, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(painterResource(R.drawable.ic_call_phone_call), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = title,
@@ -764,14 +767,19 @@ private fun ActiveCallBanner(
                 )
                 IconButton(onClick = onToggleMute, modifier = Modifier.size(36.dp)) {
                     Icon(
-                        if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        painterResource(if (state.isMuted) R.drawable.ic_call_microphone_off else R.drawable.ic_call_microphone),
                         contentDescription = "Mute",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
                     )
                 }
                 IconButton(onClick = onHangUp, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.CallEnd, contentDescription = "Hang up", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(
+                        painterResource(R.drawable.ic_call_phone_off),
+                        contentDescription = "Hang up",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
@@ -780,7 +788,7 @@ private fun ActiveCallBanner(
 
 @Composable
 private fun CallControlButton(
-    icon: ImageVector,
+    @DrawableRes icon: Int,
     label: String,
     highlighted: Boolean,
     onClick: () -> Unit,
@@ -794,7 +802,7 @@ private fun CallControlButton(
             modifier = Modifier.size(58.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = label, modifier = Modifier.size(26.dp))
+                Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(26.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -862,7 +870,7 @@ private fun ParticipantsSheet(
                     Button(onClick = { onAdmit(p.mri) }) { Text("Admit") }
                 } else if (p.isMuted) {
                     Icon(
-                        Icons.Default.MicOff,
+                        painterResource(R.drawable.ic_call_microphone_off),
                         contentDescription = "Muted",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
@@ -874,12 +882,12 @@ private fun ParticipantsSheet(
     }
 }
 
-private fun routeIcon(route: AudioRoute): ImageVector =
+private fun routeIcon(route: AudioRoute): Int =
     when (route) {
-        AudioRoute.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
-        AudioRoute.BLUETOOTH -> Icons.Default.BluetoothAudio
-        AudioRoute.WIRED -> Icons.Default.Headset
-        AudioRoute.EARPIECE -> Icons.Default.PhoneInTalk
+        AudioRoute.SPEAKER -> R.drawable.ic_call_volume
+        AudioRoute.BLUETOOTH -> R.drawable.ic_call_bluetooth
+        AudioRoute.WIRED -> R.drawable.ic_call_headphones
+        AudioRoute.EARPIECE -> R.drawable.ic_call_phone_call
     }
 
 private fun formatDuration(durationMs: Long): String {
