@@ -524,7 +524,7 @@ class TrouterClient
                             ),
                         )
                     }
-                    else -> Log.d(TAG, "Unhandled notification: resourceType=$resourceType body=${body.toString().take(500)}")
+                    else -> Log.d(TAG, "Unhandled notification: resourceType=$resourceType messageType=$messageType")
                 }
             } catch (_: Exception) {
             }

@@ -133,10 +133,7 @@ class TeamsApiClient
                         headers = mapOf("Origin" to "https://teams.microsoft.com"),
                     )
                 } catch (e: Exception) {
-                    // Typed check first; message fallback covers a body the parser could not read.
-                    val invalidGrant =
-                        (e as? HttpException)?.errorCode == "invalid_grant" ||
-                            e.message?.contains("invalid_grant") == true
+                    val invalidGrant = (e as? HttpException)?.errorCode == HttpException.INVALID_GRANT
                     // If a secondary/guest organization refuses the refresh token, verify the home session
                     // before deciding whether to fall back to the home org or sign out.
                     if (tenantId != null && invalidGrant) {
