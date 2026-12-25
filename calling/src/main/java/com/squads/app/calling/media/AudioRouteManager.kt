@@ -30,6 +30,17 @@ enum class AudioRoute(
     WIRED("Headset"),
 }
 
+internal fun preferredRoute(
+    available: List<AudioRoute>,
+    defaultSpeaker: Boolean,
+): AudioRoute =
+    when {
+        AudioRoute.BLUETOOTH in available -> AudioRoute.BLUETOOTH
+        AudioRoute.WIRED in available -> AudioRoute.WIRED
+        defaultSpeaker -> AudioRoute.SPEAKER
+        else -> AudioRoute.EARPIECE
+    }
+
 @Singleton
 class AudioRouteManager
     @Inject
@@ -79,13 +90,7 @@ class AudioRouteManager
                     if (!active || removedDevices.isNullOrEmpty()) return
                     refreshDevices()
                     if (_activeRoute.value !in _availableRoutes.value) {
-                        val fallback =
-                            when {
-                                AudioRoute.BLUETOOTH in _availableRoutes.value -> AudioRoute.BLUETOOTH
-                                AudioRoute.WIRED in _availableRoutes.value -> AudioRoute.WIRED
-                                defaultSpeakerOnFallback -> AudioRoute.SPEAKER
-                                else -> AudioRoute.EARPIECE
-                            }
+                        val fallback = preferredRoute(_availableRoutes.value, defaultSpeakerOnFallback)
                         Log.d(TAG, "Active audio route removed; falling back to: $fallback")
                         selectRoute(fallback)
                     }
@@ -107,7 +112,7 @@ class AudioRouteManager
                 ) = Unit
             }
 
-        @Volatile internal var telecomRoute: ((AudioRoute) -> Unit)? = null
+        @Volatile internal var telecomRoute: ((pick: (List<AudioRoute>) -> AudioRoute) -> Unit)? = null
 
         internal fun telecomSelected(route: AudioRoute) {
             _activeRoute.value = route
@@ -122,9 +127,9 @@ class AudioRouteManager
             if (active || audioManager == null) return
             active = true
             defaultSpeakerOnFallback = defaultSpeaker
-            if (telecomRoute != null) {
+            telecomRoute?.let { request ->
                 telecomSelected(_activeRoute.value)
-                if (defaultSpeaker && _activeRoute.value == AudioRoute.EARPIECE) selectRoute(AudioRoute.SPEAKER)
+                if (defaultSpeaker) request { preferredRoute(it, defaultSpeaker = true) }
                 return
             }
             previousMode = audioManager.mode
@@ -151,14 +156,7 @@ class AudioRouteManager
             }
             refreshDevices()
 
-            val initial =
-                when {
-                    AudioRoute.BLUETOOTH in _availableRoutes.value -> AudioRoute.BLUETOOTH
-                    AudioRoute.WIRED in _availableRoutes.value -> AudioRoute.WIRED
-                    defaultSpeaker -> AudioRoute.SPEAKER
-                    else -> AudioRoute.EARPIECE
-                }
-            selectRoute(initial)
+            selectRoute(preferredRoute(_availableRoutes.value, defaultSpeaker))
         }
 
         fun refreshDevices() {
@@ -183,7 +181,7 @@ class AudioRouteManager
 
         fun selectRoute(route: AudioRoute) {
             telecomRoute?.let {
-                it(route)
+                it { route }
                 return
             }
             val am = audioManager ?: return

@@ -21,6 +21,7 @@ sealed interface CallEvent {
 
 interface CallHost {
     val isDemoMode: Boolean
+    val isGuest: Boolean
     val region: String?
     val currentSurl: String?
     val validatedNetwork: Long?
@@ -30,6 +31,9 @@ interface CallHost {
     val registered: Flow<Boolean>
 
     fun connectForCall()
+
+    /** An error for the log, without the server's reply: it can hold names or meeting details. */
+    fun describe(error: Throwable): String
 
     suspend fun getMe(): CallUser
 

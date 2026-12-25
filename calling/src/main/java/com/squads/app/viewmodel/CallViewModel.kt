@@ -18,6 +18,7 @@ class CallViewModel
         val localVideoTrack = callEngine.localVideoTrack
         val remoteVideoStreams = callEngine.remoteVideoStreams
         val eglContext get() = callEngine.eglContext
+        val isGuest get() = callEngine.isGuest
         val errors = callEngine.errors
         val notices = callEngine.notices
 

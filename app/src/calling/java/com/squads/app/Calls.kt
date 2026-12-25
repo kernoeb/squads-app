@@ -14,6 +14,7 @@ import com.squads.app.calling.CallEvent
 import com.squads.app.calling.CallHost
 import com.squads.app.calling.CallUser
 import com.squads.app.calling.signaling.MeetingUrlParser
+import com.squads.app.data.HttpException
 import com.squads.app.data.RegionConfig
 import com.squads.app.data.TeamsApiClient
 import com.squads.app.data.TrouterClient
@@ -88,10 +89,13 @@ class TeamsCallHost
         override val currentEpid get() = socket.currentEpid
         override val currentSurl get() = socket.currentSurl
         override val isDemoMode get() = auth.isDemoMode
+        override val isGuest get() = auth.activeTenantId.value != null
 
         override fun connectForCall() = socket.connectForCall()
 
         override val registered = socket.isConnected
+
+        override fun describe(error: Throwable) = (error as? HttpException)?.summary ?: error.javaClass.simpleName
 
         override suspend fun getMe() = api.getMe().let { CallUser(it.id, it.displayName) }
 
@@ -153,6 +157,8 @@ fun JoinMeeting(
 ): Boolean {
     if (url == null || MeetingUrlParser.parse(url) == null) return false
     val vm: CallViewModel = hiltViewModel()
+    // The calendar is always the home organization's, but a call uses the identity of the active one.
+    if (vm.isGuest) return false
     val mic = rememberAudioPermissionRunner()
     Button(onClick = {
         mic {

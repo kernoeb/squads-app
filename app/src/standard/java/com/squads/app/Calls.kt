@@ -10,7 +10,9 @@ class CallLifecycle
     constructor() {
         fun setAppInBackground(background: Boolean) = Unit
 
-        fun teardownOnLogout() = Unit
+        fun hangUp() = Unit
+
+        suspend fun teardownOnLogout() = Unit
     }
 
 @Suppress("UNUSED_PARAMETER")

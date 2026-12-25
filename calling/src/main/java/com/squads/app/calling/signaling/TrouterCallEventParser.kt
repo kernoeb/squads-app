@@ -157,7 +157,7 @@ object TrouterCallEventParser {
             when (scope to eventName) {
                 "call" to "acceptance" -> parseAcceptance(body) ?: return null
                 "call" to "progress" -> {
-                    val status = body.optJSONObject("callProgress")?.optString("status", "")?.lowercase() ?: ""
+                    val status = body.optJSONObject("callProgress")?.text("status")?.lowercase() ?: ""
                     CallCallbackEvent.Progress(status)
                 }
                 "call" to "mediaAnswer" -> parseMediaAnswer(body) ?: return null
@@ -168,7 +168,7 @@ object TrouterCallEventParser {
                     CallCallbackEvent.CallEnded(
                         code = end?.optInt("code", 0) ?: 0,
                         subCode = end?.optInt("subCode", 0) ?: 0,
-                        phrase = end?.optString("phrase", "") ?: "",
+                        phrase = end?.text("phrase") ?: "",
                     )
                 }
                 "conversation" to "rosterUpdate" -> CallCallbackEvent.RosterUpdate(body)
@@ -211,13 +211,15 @@ object TrouterCallEventParser {
     /**
      * Decodes a Trouter push body (`{evt, gp}` or `{evt, cp}`) for incoming calls (`evt` 107 / 109).
      */
-    fun decodeIncomingCallPush(rawBody: String): IncomingCallNotification? {
-        val push =
-            try {
-                JSONObject(rawBody)
-            } catch (_: Exception) {
-                return null
-            }
+    fun decodeIncomingCallPush(rawBody: String): IncomingCallNotification? =
+        try {
+            parseIncomingCallPush(rawBody)
+        } catch (_: Exception) {
+            null
+        }
+
+    private fun parseIncomingCallPush(rawBody: String): IncomingCallNotification? {
+        val push = JSONObject(rawBody)
         val evt = push.optInt("evt", -1)
         if (evt != EVT_TEAMS_CALL && evt != EVT_GROUP_VIDEO_CALL) return null
 
@@ -236,17 +238,17 @@ object TrouterCallEventParser {
 
         val notification = payloadJson.optJSONObject("callNotification") ?: return null
         val from = notification.optJSONObject("from") ?: return null
-        val callerMri = from.optString("id", "").ifBlank { return null }
-        val callerName = from.optString("displayName", "").ifBlank { callerMri }
+        val callerMri = from.text("id").ifBlank { return null }
+        val callerName = from.text("displayName").ifBlank { callerMri }
         val links = stringLinks(notification.optJSONObject("links"))
         val attach = links["attach"] ?: return null
 
         val debug = payloadJson.optJSONObject("debugContent")
         val participantId =
-            debug?.optString("participantId", "")?.ifBlank { null }
-                ?: notification.optJSONObject("to")?.optString("participantId", "")
+            debug?.text("participantId")?.ifBlank { null }
+                ?: notification.optJSONObject("to")?.text("participantId")
                 ?: ""
-        val callId = debug?.optString("callId", "")?.ifBlank { null } ?: attach
+        val callId = debug?.text("callId")?.ifBlank { null } ?: UUID.randomUUID().toString()
         val invitation = payloadJson.optJSONObject("conversationInvitation")
         val modalities = notification.optJSONArray("callModalities")
         var hasVideo = evt == EVT_GROUP_VIDEO_CALL
@@ -255,7 +257,7 @@ object TrouterCallEventParser {
                 if (modalities.optString(i) == "Video") hasVideo = true
             }
         }
-        val offerSdp = notification.optJSONObject("mediaContent")?.optString("blob", "")?.ifBlank { null }
+        val offerSdp = notification.optJSONObject("mediaContent")?.text("blob")?.ifBlank { null }
 
         return IncomingCallNotification(
             callId = callId,
@@ -264,11 +266,11 @@ object TrouterCallEventParser {
             callerName = callerName,
             links = links,
             offerSdp = offerSdp,
-            controllerName = notification.optString("controllerName", "").ifBlank { null },
-            conversationController = invitation?.optString("conversationController", "")?.ifBlank { null },
+            controllerName = notification.text("controllerName").ifBlank { null },
+            conversationController = invitation?.text("conversationController")?.ifBlank { null },
             isMultiParty = invitation?.optBoolean("isMultiParty", false) ?: false,
-            subject = invitation?.optString("subject", "")?.ifBlank { null },
-            threadId = payloadJson.optJSONObject("groupChat")?.optString("threadId", "")?.ifBlank { null },
+            subject = invitation?.text("subject")?.ifBlank { null },
+            threadId = payloadJson.optJSONObject("groupChat")?.text("threadId")?.ifBlank { null },
             isVideo = hasVideo,
         )
     }
@@ -285,7 +287,7 @@ object TrouterCallEventParser {
         while (keys.hasNext()) {
             val mri = keys.next()
             val entry = participantsObj.optJSONObject(mri)
-            val state = entry?.optString("state", "")
+            val state = entry?.text("state")
             if (entry == null || state == "inactive") {
                 next.remove(mri)
                 continue
@@ -294,8 +296,8 @@ object TrouterCallEventParser {
             val existing = next[mri]
             val details = entry.optJSONObject("details")
             val name =
-                details?.optString("displayName", "")?.ifBlank { null }
-                    ?: entry.optString("displayName", "").ifBlank { null }
+                details?.text("displayName")?.ifBlank { null }
+                    ?: entry.text("displayName").ifBlank { null }
                     ?: existing?.displayName
                     ?: mri.removePrefix("8:orgid:")
             val endpoints = entry.optJSONObject("endpoints")
@@ -322,12 +324,12 @@ object TrouterCallEventParser {
                     if (streams != null) {
                         for (i in 0 until streams.length()) {
                             val st = streams.optJSONObject(i) ?: continue
-                            val type = st.optString("type", "").lowercase()
-                            val label = st.optString("label", "").lowercase()
+                            val type = st.text("type").lowercase()
+                            val label = st.text("label").lowercase()
                             val isScreen = type == "applicationsharing-video" || label == "applicationsharing-video"
                             val isVideo = type == "video"
                             if (!isVideo && !isScreen) continue
-                            val dir = st.optString("direction", "").lowercase()
+                            val dir = st.text("direction").lowercase()
                             if (dir != "sendonly" && dir != "sendrecv") continue
                             val sourceId = st.optLong("sourceId", -1L).takeIf { it > 0L } ?: continue
                             if (isScreen) {
@@ -397,7 +399,7 @@ object TrouterCallEventParser {
     private fun parseAcceptance(body: JSONObject): CallCallbackEvent.Acceptance? {
         val accepted = body.optJSONObject("callAcceptance") ?: return null
         val media = accepted.optJSONObject("mediaContent") ?: return null
-        val sdp = media.optString("blob", "").ifBlank { return null }
+        val sdp = media.text("blob").ifBlank { return null }
         val keepAlive =
             if (accepted.has("callKeepAliveInterval") && !accepted.isNull("callKeepAliveInterval")) {
                 accepted.optLong("callKeepAliveInterval", 0L).takeIf { it > 0L }
@@ -408,7 +410,7 @@ object TrouterCallEventParser {
             sdp = sdp,
             fromMixer = media.optBoolean("fromMixer", false),
             links = stringLinks(accepted.optJSONObject("links")),
-            controllerName = accepted.optString("controllerName", "").ifBlank { null },
+            controllerName = accepted.text("controllerName").ifBlank { null },
             keepAliveSeconds = keepAlive,
         )
     }
@@ -416,7 +418,7 @@ object TrouterCallEventParser {
     private fun parseMediaAnswer(body: JSONObject): CallCallbackEvent.MediaAnswer? {
         val answer = body.optJSONObject("mediaAnswer") ?: return null
         val media = answer.optJSONObject("mediaContent") ?: return null
-        val sdp = media.optString("blob", "").ifBlank { return null }
+        val sdp = media.text("blob").ifBlank { return null }
         return CallCallbackEvent.MediaAnswer(
             sdp = sdp,
             fromMixer = media.optBoolean("fromMixer", false),
@@ -441,7 +443,7 @@ object TrouterCallEventParser {
                 found
             } ?: return null
         val media = holder.optJSONObject("mediaContent") ?: return null
-        val sdp = media.optString("blob", "").ifBlank { return null }
+        val sdp = media.text("blob").ifBlank { return null }
         val links = collectLinks(body) + stringLinks(holder.optJSONObject("links"))
         return CallCallbackEvent.MediaRenegotiation(
             sdp = sdp,
@@ -463,7 +465,7 @@ object TrouterCallEventParser {
             val url =
                 when (v) {
                     is String -> v
-                    is JSONObject -> v.optString("href", "")
+                    is JSONObject -> v.text("href")
                     else -> ""
                 }
             if (url.isNotEmpty()) map[k] = url

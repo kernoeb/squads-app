@@ -67,6 +67,7 @@ class TrouterPushService : Service() {
 
     private fun stopForLostAccess() {
         collectorJob?.cancel()
+        calls.hangUp()
         trouterClient.stop()
         chatNotifier.cancelAll()
         stopSelf()

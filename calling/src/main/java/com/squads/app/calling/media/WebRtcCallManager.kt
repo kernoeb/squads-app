@@ -7,11 +7,17 @@ import com.squads.app.calling.signaling.RelayGrant
 import com.squads.app.calling.signaling.RemoteOffer
 import com.squads.app.calling.signaling.SignaledOffer
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.AudioSource
@@ -39,6 +45,7 @@ import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -85,6 +92,18 @@ class WebRtcCallManager
     constructor(
         @param:ApplicationContext private val context: Context,
     ) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        // Using a disposed native object crashes the app, so every use of the session holds this lock.
+        private val sessionLock = Mutex()
+        private val closes = AtomicInteger()
+
+        @Volatile private var closesAtOpen = 0
+
+        private val trackLock = Any()
+
+        @Volatile private var pauseWanted = false
+
         private val initialized = AtomicBoolean(false)
         private var eglBase: EglBase? = null
         private var avcFactory: AvcDecoderFactory? = null
@@ -182,9 +201,13 @@ class WebRtcCallManager
             relayGrant: RelayGrant,
             includeVideoLines: Boolean,
             muted: () -> Boolean,
+            isActive: () -> Boolean,
             onIceStateChange: (PeerConnection.IceConnectionState) -> Unit,
-        ) = withContext(Dispatchers.Default) {
-            closeSession()
+        ) = withSession {
+            // Read before isActive: a hangup clears the call first and closes the session after.
+            closesAtOpen = closes.get()
+            releaseSession()
+            if (!isActive()) throw CancellationException("The call ended before its session opened")
             val pcf = ensureFactory()
             gatheredCandidates.clear()
             iceGatheringDone = CompletableDeferred()
@@ -268,9 +291,12 @@ class WebRtcCallManager
                     mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
                 }
             val src = pcf.createAudioSource(audioConstraints)
-            val track = pcf.createAudioTrack("squads-audio-0", src).apply { setEnabled(!muted()) }
+            val track = pcf.createAudioTrack("squads-audio-0", src)
             audioSource = src
-            localAudioTrack = track
+            synchronized(trackLock) {
+                track.setEnabled(!muted())
+                localAudioTrack = track
+            }
             pc.addTrack(track, listOf("squads-stream"))
 
             if (includeVideoLines) {
@@ -299,12 +325,18 @@ class WebRtcCallManager
             }
         }
 
-        fun canRestartIce() = peerConnection?.signalingState() == PeerConnection.SignalingState.STABLE
+        private suspend fun <T> withSession(block: suspend () -> T): T =
+            withContext(Dispatchers.Default) { sessionLock.withLock { block() } }
 
-        suspend fun rollbackRestart() {
-            val pc = peerConnection ?: return
-            if (pc.signalingState() == PeerConnection.SignalingState.HAVE_LOCAL_OFFER) {
-                pc.awaitSetLocalDescription(SessionDescription(SessionDescription.Type.ROLLBACK, ""))
+        private fun isClosing() = closes.get() != closesAtOpen
+
+        suspend fun canRestartIce() = withSession { peerConnection?.signalingState() == PeerConnection.SignalingState.STABLE }
+
+        suspend fun rollbackOffer() = withSession { peerConnection?.rollbackPendingOffer() }
+
+        private suspend fun PeerConnection.rollbackPendingOffer() {
+            if (signalingState() == PeerConnection.SignalingState.HAVE_LOCAL_OFFER) {
+                awaitSetLocalDescription(SessionDescription(SessionDescription.Type.ROLLBACK, ""))
             }
         }
 
@@ -313,7 +345,7 @@ class WebRtcCallManager
             restart: Boolean = false,
             includeVideoLines: Boolean = false,
         ): PreparedOffer =
-            withContext(Dispatchers.Default) {
+            withSession {
                 val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
                 if (restart) {
                     check(pc.signalingState() == PeerConnection.SignalingState.STABLE)
@@ -374,7 +406,7 @@ class WebRtcCallManager
             teamsAnswerSdp: String,
             preparedOffer: PreparedOffer,
         ): Map<String, Long> =
-            withContext(Dispatchers.Default) {
+            withSession {
                 val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
                 val browserAnswer =
                     NgcSdpTranslator.toBrowserAnswer(
@@ -389,8 +421,9 @@ class WebRtcCallManager
             }
 
         suspend fun acceptRemoteOffer(teamsOfferSdp: String): String =
-            withContext(Dispatchers.Default) {
+            withSession {
                 val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
+                pc.rollbackPendingOffer()
                 val remote: RemoteOffer = NgcSdpTranslator.fromTeamsOffer(teamsOfferSdp)
                 val remoteShareMid =
                     remote.lines
@@ -446,11 +479,15 @@ class WebRtcCallManager
             }
         }
 
-        suspend fun startCamera(frontFacing: Boolean = true): Boolean =
-            withContext(Dispatchers.Default) {
-                val pcf = factory ?: return@withContext false
-                val egl = eglBase ?: return@withContext false
-                if (localVideoTrack != null) return@withContext true
+        suspend fun startCamera(
+            frontFacing: Boolean = true,
+            isActive: () -> Boolean,
+        ): Boolean =
+            withSession {
+                if (!isActive() || peerConnection == null) return@withSession false
+                val pcf = factory ?: return@withSession false
+                val egl = eglBase ?: return@withSession false
+                if (localVideoTrack != null) return@withSession true
 
                 var capturer: CameraVideoCapturer? = null
                 var helper: SurfaceTextureHelper? = null
@@ -463,9 +500,9 @@ class WebRtcCallManager
                         deviceNames.firstOrNull { name ->
                             if (frontFacing) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
                         } ?: deviceNames.firstOrNull()
-                            ?: return@withContext false
+                            ?: return@withSession false
 
-                    capturer = enumerator.createCapturer(targetName, null) ?: return@withContext false
+                    capturer = enumerator.createCapturer(targetName, null) ?: return@withSession false
                     helper = SurfaceTextureHelper.create("SquadsCamera", egl.eglBaseContext)
                     vSource = pcf.createVideoSource(capturer.isScreencast)
                     capturer.initialize(helper, context, vSource.capturerObserver)
@@ -504,6 +541,7 @@ class WebRtcCallManager
                     }
                     cameraPaused = false
                     videoSource = vSource
+                    applyCameraPause()
                     true
                 } catch (e: Exception) {
                     Log.e(TAG, "startCamera failed", e)
@@ -521,7 +559,7 @@ class WebRtcCallManager
             }
 
         suspend fun stopCamera() =
-            withContext(Dispatchers.Default) {
+            withSession {
                 val sender = findCameraSender(peerConnection)
                 if (sender != null) {
                     runCatching { sender.setTrack(null, false) }
@@ -551,7 +589,13 @@ class WebRtcCallManager
             }
 
         fun switchCamera(onSwitched: (isFront: Boolean) -> Unit) {
-            val capturer = cameraCapturer ?: return
+            scope.launch { sessionLock.withLock { cameraCapturer?.let { switchCamera(it, onSwitched) } } }
+        }
+
+        private fun switchCamera(
+            capturer: CameraVideoCapturer,
+            onSwitched: (isFront: Boolean) -> Unit,
+        ) {
             capturer.switchCamera(
                 object : CameraVideoCapturer.CameraSwitchHandler {
                     override fun onCameraSwitchDone(isFrontCameraNow: Boolean) {
@@ -567,7 +611,13 @@ class WebRtcCallManager
         }
 
         fun setCameraPaused(paused: Boolean) {
+            pauseWanted = paused
+            scope.launch { sessionLock.withLock { applyCameraPause() } }
+        }
+
+        private fun applyCameraPause() {
             val capturer = cameraCapturer ?: return
+            val paused = pauseWanted
             if (cameraPaused == paused) return
             cameraPaused = paused
             localVideoTrack?.setEnabled(!paused)
@@ -594,11 +644,23 @@ class WebRtcCallManager
         }
 
         fun setMicMuted(muted: Boolean) {
-            localAudioTrack?.setEnabled(!muted)
+            synchronized(trackLock) { localAudioTrack?.setEnabled(!muted) }
         }
 
         fun collectStats(onStats: (CallStats) -> Unit) {
-            val pc = peerConnection ?: return
+            // A running offer can hold the lock for a few seconds. The next sample comes soon enough.
+            if (!sessionLock.tryLock()) return
+            try {
+                peerConnection?.let { readStats(it, onStats) }
+            } finally {
+                sessionLock.unlock()
+            }
+        }
+
+        private fun readStats(
+            pc: PeerConnection,
+            onStats: (CallStats) -> Unit,
+        ) {
             val sourceAtRequest = videoSource
             pc.getStats { report ->
                 val stats = report.statsMap.values
@@ -722,24 +784,21 @@ class WebRtcCallManager
             }
         }
 
-        fun logAudioStats() {
-            val pc = peerConnection ?: return
-            pc.getStats { report ->
-                val outRtp = report.statsMap.values.firstOrNull { it.type == "outbound-rtp" && it.members["kind"] == "audio" }
-                val inRtp = report.statsMap.values.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "audio" }
-                val source = report.statsMap.values.firstOrNull { it.type == "media-source" && it.members["kind"] == "audio" }
-                Log.d(
-                    TAG,
-                    "RTP stats: outPackets=${outRtp?.members?.get("packetsSent")} " +
-                        "outBytes=${outRtp?.members?.get("bytesSent")} " +
-                        "micLevel=${source?.members?.get("audioLevel")} " +
-                        "inPackets=${inRtp?.members?.get("packetsReceived")} " +
-                        "inBytes=${inRtp?.members?.get("bytesReceived")}",
-                )
+        /** Mutes at once. The rest closes as soon as no other operation uses the session. */
+        fun closeSession() {
+            val close = closes.incrementAndGet()
+            setMicMuted(true)
+            _localVideo.value = null
+            _remoteVideos.value = emptyList()
+            scope.launch {
+                sessionLock.withLock {
+                    // A newer session has already replaced the one to close.
+                    if (closesAtOpen < close) releaseSession()
+                }
             }
         }
 
-        fun closeSession() {
+        private fun releaseSession() {
             _localVideo.value = null
             _remoteVideos.value = emptyList()
             try {
@@ -776,11 +835,10 @@ class WebRtcCallManager
             } catch (_: Exception) {
             }
             peerConnection = null
-            try {
-                localAudioTrack?.dispose()
-            } catch (_: Exception) {
+            synchronized(trackLock) {
+                runCatching { localAudioTrack?.dispose() }
+                localAudioTrack = null
             }
-            localAudioTrack = null
             try {
                 audioSource?.dispose()
             } catch (_: Exception) {
@@ -792,7 +850,7 @@ class WebRtcCallManager
         private suspend fun waitForRelayOrGathering() {
             withTimeoutOrNull(ICE_GATHER_TIMEOUT_MS) {
                 val start = System.currentTimeMillis()
-                while (!iceGatheringDone.isCompleted && !relayCandidateFound.isCompleted) {
+                while (!isClosing() && !iceGatheringDone.isCompleted && !relayCandidateFound.isCompleted) {
                     if (System.currentTimeMillis() - start >= ICE_GATHER_TIMEOUT_MS) break
                     delay(50)
                 }

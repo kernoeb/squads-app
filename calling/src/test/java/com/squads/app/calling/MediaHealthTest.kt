@@ -53,12 +53,12 @@ class MediaHealthTest {
     @Test fun `headset cannot unmute a locally muted call`() {
         val mic = MicMute()
         assertTrue(mic.toggleLocal())
-        assertTrue(mic.setSystem(true))
-        assertTrue(mic.setSystem(false))
+        assertTrue(mic.setSystem(true, onHold = false))
+        assertTrue(mic.setSystem(false, onHold = false))
         assertFalse(mic.toggleLocal())
-        assertTrue(mic.setSystem(true))
-        assertTrue(mic.toggleLocal())
+        assertTrue(mic.setSystem(true, onHold = false))
+        assertFalse(mic.toggleLocal())
         mic.reset()
-        assertFalse(mic.setSystem(false))
+        assertFalse(mic.setSystem(false, onHold = false))
     }
 }

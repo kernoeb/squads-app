@@ -3,6 +3,7 @@ package com.squads.app.ui.calling
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
@@ -69,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.squads.app.calling.CallPhase
 import com.squads.app.calling.CallUiState
@@ -178,11 +181,23 @@ fun CallOverlayHost(
     when (val phase = state.phase) {
         is CallPhase.Idle -> Unit
         is CallPhase.IncomingRinging -> {
-            IncomingCallOverlay(
-                phase = phase,
-                onAccept = { withMicPermission { callViewModel.acceptIncoming() } },
-                onDecline = { callViewModel.declineIncoming() },
-            )
+            // Its own window, because an open sheet or dialog would cover the page.
+            Dialog(
+                onDismissRequest = {},
+                properties =
+                    DialogProperties(
+                        dismissOnBackPress = false,
+                        dismissOnClickOutside = false,
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false,
+                    ),
+            ) {
+                IncomingCallOverlay(
+                    phase = phase,
+                    onAccept = { withMicPermission { callViewModel.acceptIncoming() } },
+                    onDecline = { callViewModel.declineIncoming() },
+                )
+            }
         }
         else -> {
             if (state.isMinimized && phase !is CallPhase.Ended) {
@@ -193,6 +208,7 @@ fun CallOverlayHost(
                     onHangUp = { callViewModel.hangUp() },
                 )
             } else {
+                BackHandler(enabled = phase !is CallPhase.Ended) { callViewModel.setMinimized(true) }
                 ActiveCallScreen(
                     state = state,
                     localVideoTrack = localVideoTrack,

@@ -196,16 +196,16 @@ class FlightProxySignaling
             val groupChat = response.optJSONObject("activeModalities")?.optJSONObject("groupChat")
             val meetingInfo = response.optJSONObject("meetingInfo")
             val threadId =
-                groupChat?.optString("threadId", "")?.ifBlank { null }
+                groupChat?.text("threadId")?.ifBlank { null }
                     ?: throw IllegalStateException("Meeting not found (missing threadId)")
             val tenantId =
-                meetingInfo?.optString("tenantId", "")?.ifBlank { null }
-                    ?: response.optString("tenantId", "").ifBlank { null }
+                meetingInfo?.text("tenantId")?.ifBlank { null }
+                    ?: response.text("tenantId").ifBlank { null }
                     ?: throw IllegalStateException("Meeting not found (missing tenantId)")
             val organizerId =
-                meetingInfo?.optString("organizerId", "")?.ifBlank { null }
+                meetingInfo?.text("organizerId")?.ifBlank { null }
                     ?: throw IllegalStateException("Meeting not found (missing organizerId)")
-            val messageId = groupChat.optString("messageId", "0").ifBlank { "0" }
+            val messageId = groupChat.text("messageId").ifBlank { "0" }
             val target =
                 MeetingTarget(
                     threadId = threadId,
@@ -355,7 +355,7 @@ class FlightProxySignaling
             }
             val response = postJson(attachUrl, body, chainId)
             val notif = response.optJSONObject("callNotification") ?: response
-            val offerSdp = notif.optJSONObject("mediaContent")?.optString("blob", "")?.ifBlank { null }
+            val offerSdp = notif.optJSONObject("mediaContent")?.text("blob")?.ifBlank { null }
             val links =
                 TrouterCallEventParser.stringLinks(response.optJSONObject("links")) +
                     TrouterCallEventParser.stringLinks(notif.optJSONObject("links"))
@@ -886,7 +886,7 @@ class FlightProxySignaling
 
             private fun parseConversation(body: JSONObject): SignalingConversation {
                 val controller =
-                    body.optString("conversationController", "").ifBlank {
+                    body.text("conversationController").ifBlank {
                         throw IllegalStateException("Signaling answer missing conversationController")
                     }
                 val links = TrouterCallEventParser.stringLinks(body.optJSONObject("links"))
@@ -894,7 +894,7 @@ class FlightProxySignaling
                     body
                         .optJSONObject("activeModalities")
                         ?.optJSONObject("groupChat")
-                        ?.optString("threadId", "")
+                        ?.text("threadId")
                         ?.ifBlank { null }
                 return SignalingConversation(
                     controller = controller,

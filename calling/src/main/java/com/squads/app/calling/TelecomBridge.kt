@@ -3,6 +3,7 @@ package com.squads.app.calling
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.telecom.DisconnectCause
 import android.util.Log
@@ -61,19 +62,20 @@ class TelecomBridge
             video: Boolean,
             answer: () -> Unit,
             hangUp: () -> Unit,
-            mute: (Boolean) -> Unit,
+            mute: (muted: Boolean, onHold: Boolean) -> Unit,
         ) {
             if (context.checkSelfPermission(Manifest.permission.MANAGE_OWN_CALLS) != PackageManager.PERMISSION_GRANTED) return
             if (android.os.Build.VERSION.SDK_INT >= 33 && !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELECOM)) return
             val call = Session(incoming)
             session = call
-            routes.telecomRoute = { route ->
+            routes.telecomRoute = { pick ->
                 call.commands.trySend {
                     val devices =
                         call.endpoints.value.ifEmpty {
                             withTimeoutOrNull(1500L) { call.endpoints.first { it.isNotEmpty() } }
                                 ?: emptyList()
                         }
+                    val route = pick(devices.mapNotNull { it.route() })
                     if (session === call) devices.firstOrNull { it.route() == route }?.let { requestEndpointChange(it) }
                 }
             }
@@ -99,11 +101,11 @@ class TelecomBridge
                         onDisconnect = { if (session === call) hangUp() },
                         onSetActive = {
                             call.inactive = false
-                            if (session === call) mute(call.muted)
+                            if (session === call) mute(call.muted, false)
                         },
                         onSetInactive = {
                             call.inactive = true
-                            if (session === call) mute(true)
+                            if (session === call) mute(call.muted, true)
                         },
                     ) {
                         Log.i("SquadsTelecom", "Call registered")
@@ -122,7 +124,7 @@ class TelecomBridge
                             launch {
                                 isMuted.collect {
                                     call.muted = it
-                                    if (session === call) mute(call.inactive || it)
+                                    if (session === call) mute(it, call.inactive)
                                 }
                             }
                         }
@@ -137,6 +139,12 @@ class TelecomBridge
                     call.commands.close()
                 }
             }
+        }
+
+        /** Telecom has no unmute for apps, but it follows Android's own microphone switch. */
+        fun unmute() {
+            session?.muted = false
+            runCatching { context.getSystemService(AudioManager::class.java)?.isMicrophoneMute = false }
         }
 
         fun connected() {

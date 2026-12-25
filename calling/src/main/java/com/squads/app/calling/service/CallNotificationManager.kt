@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.net.Uri
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -29,6 +31,16 @@ class CallNotificationManager
                 ).apply {
                     description = "Incoming Microsoft Teams calls"
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setSound(
+                        Settings.System.DEFAULT_RINGTONE_URI,
+                        AudioAttributes
+                            .Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 1000, 1000)
                 }
             val ongoing =
                 NotificationChannel(
@@ -118,6 +130,8 @@ class CallNotificationManager
                 .setFullScreenIntent(openIntent, true)
                 .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declineIntent, answerIntent))
                 .build()
+                // Repeats the ringtone and the vibration until the call is answered or dismissed.
+                .apply { flags = flags or Notification.FLAG_INSISTENT }
         }
 
         fun buildOngoingNotification(
@@ -188,7 +202,7 @@ class CallNotificationManager
         companion object {
             private const val INCOMING_ID = 4202
             const val NOTIFICATION_ID = 4201
-            const val CHANNEL_INCOMING = "calls_incoming"
+            const val CHANNEL_INCOMING = "calls_ringing"
             const val CHANNEL_ONGOING = "calls_ongoing"
             const val ACTION_OPEN_CALL = "com.squads.app.ACTION_OPEN_CALL"
             const val ACTION_ANSWER = "com.squads.app.ACTION_CALL_ANSWER"

@@ -67,7 +67,8 @@ fun VideoRendererView(
         val reshaping = if (scalingType == RendererCommon.ScalingType.SCALE_ASPECT_FIT) ReshapingSink(renderer) else null
         reshaping?.let(renderer.holder::addCallback)
         val sink = reshaping ?: renderer
-        track.addSink(sink)
+        // The call can end and dispose the track just before this view appears.
+        runCatching { track.addSink(sink) }
         onDispose {
             runCatching { track.removeSink(sink) }
             reshaping?.let(renderer.holder::removeCallback)

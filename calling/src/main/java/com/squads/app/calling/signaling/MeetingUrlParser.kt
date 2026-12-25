@@ -55,8 +55,8 @@ object MeetingUrlParser {
                         return null
                     }
                 }
-            val tenantId = ctx.optString("Tid", "").ifBlank { return null }
-            val organizerId = ctx.optString("Oid", "").ifBlank { return null }
+            val tenantId = ctx.text("Tid").ifBlank { return null }
+            val organizerId = ctx.text("Oid").ifBlank { return null }
             return ParsedMeetingUrl.Direct(
                 MeetingTarget(
                     threadId = threadId,
