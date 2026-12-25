@@ -4,28 +4,25 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * A non-2xx HTTP response with a bounded, single-line message.
+ * A non-2xx HTTP response, without its body.
  *
- * Raw response bodies (HTML error pages, JSON with correlation IDs) must not end up verbatim in
- * logcat or on screen, so the message holds at most [MAX_BODY_CHARS] chars of the body with
- * whitespace collapsed. Request URLs and headers are never included.
+ * Bodies can hold names, message text and correlation IDs, and error messages end up in logcat and
+ * on screen. Request URLs and headers are never included either.
  *
  * @property code HTTP status code.
  * @property errorCode machine-readable error from a JSON body: the OAuth `error` string
  *   (e.g. `invalid_grant`) or the Graph-style nested `error.code`
- *   (e.g. `InvalidAuthenticationToken`); null when the body is not JSON or has no error field.
+ *   (e.g. `InvalidAuthenticationToken`); null when the body has none.
  */
 class HttpException(
     val code: Int,
     val errorCode: String?,
-    message: String,
-) : Exception(message) {
-    /** Short, body-free description for UI and routine logging, e.g. `HTTP 400: invalid_grant`. */
-    val summary: String
-        get() = if (errorCode != null) "HTTP $code: $errorCode" else "HTTP $code"
+) : Exception(if (errorCode != null) "HTTP $code: $errorCode" else "HTTP $code") {
+    /** For UI and logging, e.g. `HTTP 400: invalid_grant`. */
+    val summary: String get() = message.orEmpty()
 
     companion object {
-        const val MAX_BODY_CHARS = 200
+        const val INVALID_GRANT = "invalid_grant"
         private const val MAX_ERROR_CODE_CHARS = 64
         private val WHITESPACE_REGEX = Regex("\\s+")
 
@@ -33,8 +30,9 @@ class HttpException(
             code: Int,
             body: String?,
         ): HttpException {
-            val errorCode = parseErrorCode(body)
-            return HttpException(code, errorCode, buildMessage(code, errorCode, body))
+            // Sign-out depends on this code, so it is also found in a body the parser cannot read.
+            val unreadable = INVALID_GRANT.takeIf { body.orEmpty().contains(it) }
+            return HttpException(code, parseErrorCode(body) ?: unreadable)
         }
 
         /** Extracts `error` (string) or `error.code` (object) from a JSON body, else null. */
@@ -56,26 +54,6 @@ class HttpException(
                 ?.trim()
                 ?.take(MAX_ERROR_CODE_CHARS)
                 ?.takeIf { it.isNotEmpty() }
-        }
-
-        /** `HTTP <code> <errorCode>: <body snippet>` with the snippet collapsed and truncated. */
-        fun buildMessage(
-            code: Int,
-            errorCode: String?,
-            body: String?,
-        ): String {
-            val snippet = body.orEmpty().replace(WHITESPACE_REGEX, " ").trim()
-            val truncated =
-                if (snippet.length > MAX_BODY_CHARS) {
-                    snippet.take(MAX_BODY_CHARS) + "…"
-                } else {
-                    snippet
-                }
-            return buildString {
-                append("HTTP ").append(code)
-                if (!errorCode.isNullOrEmpty()) append(' ').append(errorCode)
-                if (truncated.isNotEmpty()) append(": ").append(truncated)
-            }
         }
     }
 }

@@ -1,9 +1,7 @@
 package com.squads.app.data
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class HttpExceptionTest {
@@ -48,14 +46,15 @@ class HttpExceptionTest {
         val e = HttpException.fromResponse(400, """{"error":"invalid_grant"}""")
         assertEquals(400, e.code)
         assertEquals("invalid_grant", e.errorCode)
-        assertEquals("""HTTP 400 invalid_grant: {"error":"invalid_grant"}""", e.message)
+        assertEquals("HTTP 400: invalid_grant", e.message)
         assertEquals("HTTP 400: invalid_grant", e.summary)
     }
 
     @Test
-    fun `message keeps invalid_grant detectable for fallback check`() {
-        val e = HttpException.fromResponse(400, """{"error":"invalid_grant"}""")
-        assertTrue(e.message?.contains("invalid_grant") == true)
+    fun `invalid_grant is found in a body the parser cannot read`() {
+        assertEquals("invalid_grant", HttpException.fromResponse(400, """{"error":"invalid_grant",""").errorCode)
+        assertEquals("invalid_grant", HttpException.fromResponse(400, "error=invalid_grant").errorCode)
+        assertNull(HttpException.fromResponse(400, "{not json").errorCode)
     }
 
     @Test
@@ -67,23 +66,9 @@ class HttpExceptionTest {
     }
 
     @Test
-    fun `message truncates long body and collapses newlines`() {
-        val body = "<html>\n<body>\r\n" + "x".repeat(1000) + "\n</body></html>"
-        val e = HttpException.fromResponse(500, body)
-        val message = e.message.orEmpty()
-
-        assertFalse(message.contains('\n'))
-        assertFalse(message.contains('\r'))
-        assertTrue(message.startsWith("HTTP 500: <html> <body> xxx"))
-        assertTrue(message.endsWith("…"))
-        val prefix = "HTTP 500: "
-        assertEquals(prefix.length + HttpException.MAX_BODY_CHARS + 1, message.length)
-    }
-
-    @Test
-    fun `message does not truncate body at the limit`() {
-        val body = "y".repeat(HttpException.MAX_BODY_CHARS)
-        val e = HttpException.fromResponse(404, body)
-        assertEquals("HTTP 404: $body", e.message)
+    fun `message never holds the body`() {
+        val body = """{"error":{"code":"NotFound","message":"Ann Example wrote: hello"}}"""
+        assertEquals("HTTP 404: NotFound", HttpException.fromResponse(404, body).message)
+        assertEquals("HTTP 502", HttpException.fromResponse(502, "<html>Ann Example</html>").message)
     }
 }
