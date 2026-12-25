@@ -19,6 +19,7 @@ class CallViewModel
         val remoteVideoStreams = callEngine.remoteVideoStreams
         val eglContext get() = callEngine.eglContext
         val isGuest get() = callEngine.isGuest
+        val hidesApp get() = callEngine.hidesApp
         val errors = callEngine.errors
         val notices = callEngine.notices
 

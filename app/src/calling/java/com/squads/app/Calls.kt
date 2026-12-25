@@ -1,11 +1,19 @@
 package com.squads.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.squads.app.auth.AuthManager
@@ -125,12 +133,18 @@ class TeamsCallHost
     }
 
 @Composable
-fun CallingOverlay() {
+fun CallingOverlay(app: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalCallAvatar provides { name, size, id -> Avatar(name = name, size = size, photoUrl = id?.let(::graphProfilePhotoUrl)) },
     ) {
         val model: CallViewModel = hiltViewModel()
-        CallOverlayHost(model, rememberCallPip(model))
+        val hidesApp by model.hidesApp.collectAsState()
+        val saved = rememberSaveableStateHolder()
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // On a locked phone the app is not even composed: an open sheet has its own window and would show.
+            if (!hidesApp) saved.SaveableStateProvider("app", app)
+            CallOverlayHost(model, rememberCallPip(model))
+        }
     }
 }
 

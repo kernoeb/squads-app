@@ -28,7 +28,7 @@ class CallInbox
     }
 
 @Composable
-fun CallingOverlay() = Unit
+fun CallingOverlay(app: @Composable () -> Unit) = app()
 
 @Suppress("UNUSED_PARAMETER")
 @Composable

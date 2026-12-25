@@ -420,10 +420,13 @@ class WebRtcCallManager
                 NgcSdpTranslator.extractStreamIds(teamsAnswerSdp, preparedOffer.signaledOffer)
             }
 
-        suspend fun acceptRemoteOffer(teamsOfferSdp: String): String =
+        suspend fun acceptRemoteOffer(
+            teamsOfferSdp: String,
+            withdrawOwnOffer: Boolean = false,
+        ): String =
             withSession {
                 val pc = peerConnection ?: throw IllegalStateException("PeerConnection not open")
-                pc.rollbackPendingOffer()
+                if (withdrawOwnOffer) pc.rollbackPendingOffer()
                 val remote: RemoteOffer = NgcSdpTranslator.fromTeamsOffer(teamsOfferSdp)
                 val remoteShareMid =
                     remote.lines
