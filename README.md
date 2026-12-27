@@ -10,15 +10,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kernoeb/squads-app/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kernoeb/squads-app?label=release&color=4F46E5"></a>
-  <a href="https://github.com/kernoeb/squads-app/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/kernoeb/squads-app/total?color=4F46E5"></a>
-  <a href="https://github.com/kernoeb/squads-app/actions/workflows/release.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/kernoeb/squads-app/release.yml?label=build"></a>
-  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/kernoeb/squads-app"></a>
+  <a href="https://github.com/kernoeb/squads-app/releases/latest"><img alt="Latest release" src="https://badgen.net/github/release/kernoeb/squads-app/stable?label=release&color=4F46E5"></a>
+  <a href="https://github.com/kernoeb/squads-app/releases"><img alt="Downloads of the latest release" src="https://badgen.net/github/assets-dl/kernoeb/squads-app?label=latest%20downloads&color=4F46E5"></a>
+  <a href="https://github.com/kernoeb/squads-app/actions/workflows/release.yml"><img alt="Build" src="https://github.com/kernoeb/squads-app/actions/workflows/release.yml/badge.svg"></a>
+  <img alt="Android 8.0+" src="https://badgen.net/badge/Android/8.0%2B/3DDC84?icon=android">
+  <a href="LICENSE"><img alt="License: MIT" src="https://badgen.net/github/license/kernoeb/squads-app"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/kernoeb/squads-app/releases/latest/download/app-release.apk"><img alt="Download APK" src="https://img.shields.io/badge/Download-APK-4F46E5?style=for-the-badge&logo=android&logoColor=white"></a>
+  <a href="https://github.com/kernoeb/squads-app/releases/latest/download/app-release.apk"><img alt="Download APK" src="https://badgen.net/badge/Download/APK/4F46E5?icon=android&scale=1.5"></a>
 </p>
 
 Squads talks directly to Microsoft Graph and the Teams services. You sign in with your work or school account through Microsoft's device code flow, or try it first with demo data.
