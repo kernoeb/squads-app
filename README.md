@@ -41,6 +41,7 @@ Squads talks directly to Microsoft Graph and the Teams services. You sign in wit
 - **Search** — find chats, message text across all chats, and mail in the whole mailbox; tap a result to open it, or search inside a single chat
 - **Notifications** — optional background service that alerts you to new chat messages while the app is closed; off by default, turn it on in the settings
 - **Organizations** — switch between your home organization and those where you are a guest
+- **Calls** — in a separate APK (see [Install](#install)): join meetings from the calendar with sound, video and screen share viewing, let people in from the lobby, and make or answer one-to-one calls
 - **Demo mode** — explore the app with realistic sample data, no account needed
 
 ## Requirements
@@ -52,6 +53,8 @@ Squads talks directly to Microsoft Graph and the Teams services. You sign in wit
 ## Install
 
 Download the APK with the button above, or from the [latest release](https://github.com/kernoeb/squads-app/releases/latest), and open it on your phone. Each new version installs over the previous one and keeps your login.
+
+For calls and meetings, take [`app-calling-arm64.apk`](https://github.com/kernoeb/squads-app/releases/latest/download/app-calling-arm64.apk) instead (12 MB, for 64-bit ARM phones). It is the same app with calls added, so you can switch between the two and stay signed in. Calls are new: meetings are tested, one-to-one and incoming calls are not yet. To receive calls while the app is closed, turn on background notifications in the settings.
 
 ## Build from source
 
@@ -70,6 +73,8 @@ just run
 On first launch, sign in with a Microsoft work/school account via the device code flow, or tap **Continue with demo data** to explore without credentials.
 
 Debug builds install as **Squads Dev** (`com.squads.app.dev`) alongside the release version, so you can run both without losing your login session.
+
+Calls are left out of the default build. Add `-PwithCalling` to include them, and `-Parm64Only` to keep only the ARM64 library: `./gradlew assembleCallingDebug -PwithCalling -Parm64Only`.
 
 To judge performance, run `just install-release-dev`. It installs a minified release build under the same **Squads Dev** name and package.
 

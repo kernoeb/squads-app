@@ -46,6 +46,8 @@ MVVM with Jetpack Compose. Single-activity app (`MainActivity`) → `SquadsApp()
 
 **Session lifecycle**: Hilt-scoped ViewModels survive logout (scoped to Activity, not Compose). Each ViewModel observes `AuthManager.onSessionStart()` (a `Flow` that emits on login after logout) to reinitialize. `ChatsViewModel` also handles logout teardown (cancel polling, stop Trouter). `AuthViewModel.logout()` orchestrates cleanup: clear Room DB + disk cache on IO, then clear API client state + memory cache, then reset auth.
 
+**Calls** (`calling/`): an optional module, only in the build with `-PwithCalling` (flavors `standard` and `calling`). `app/src/standard` holds empty versions of the hooks in `app/src/calling` (`Calls.kt`), so the two files must keep the same functions. `CallEngine` runs one call at a time, and anything that starts, answers or ends one holds its lock. The release workflow builds both APKs. `consumer-rules.pro` keeps the classes WebRTC loads by name: after a WebRTC update, start a real call with a minified build.
+
 ## Key Conventions
 
 - **Compose**: Material 3 Expressive (`MaterialExpressiveTheme`, expressive motion) with Inter font (Google Fonts). Haze library for the glass nav bar and headers.
