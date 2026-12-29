@@ -29,6 +29,7 @@ android {
 
     @Suppress("UnstableApiUsage")
     testOptions {
+        unitTests.isReturnDefaultValues = true
         unitTests.all {
             it.useJUnitPlatform()
         }
@@ -57,4 +58,5 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.json:json:20261213")
+    testImplementation("io.mockk:mockk:1.14.13")
 }

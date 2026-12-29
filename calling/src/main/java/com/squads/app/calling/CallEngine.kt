@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.webrtc.PeerConnection
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -146,9 +147,10 @@ class CallEngine
             action: String?,
         ) {
             if (session == null || session != notificationSession) return
-            if (action == CallNotificationManager.ACTION_HANGUP) {
-                hangUp()
-                return
+            when (action) {
+                CallNotificationManager.ACTION_ANSWER -> return acceptIncoming()
+                CallNotificationManager.ACTION_DECLINE -> return declineIncoming()
+                CallNotificationManager.ACTION_HANGUP -> return hangUp()
             }
             val state = _uiState.value
             if (state.phase !is CallPhase.Connected) return
@@ -269,15 +271,16 @@ class CallEngine
                 activeTitle,
                 incoming,
                 video,
-                answer = { if (activeCallId == id) acceptIncoming() },
-                hangUp = { if (activeCallId == id) hangUp() },
+                answer = { synchronized(this) { if (activeCallId == id) acceptIncoming() } },
+                hangUp = { synchronized(this) { if (activeCallId == id) hangUp() } },
                 mute = { muted, onHold -> if (activeCallId == id) applySystemMute(muted, onHold) },
             )
         }
 
-        fun startEchoTestCall() {
+        // The start functions hold the lock until the call is on screen, so a second one sees it and stops.
+        @Synchronized fun startEchoTestCall() {
             if (_uiState.value.phase !is CallPhase.Idle) return
-            launchTracked {
+            launchTracked(CoroutineStart.UNDISPATCHED) {
                 if (api.isDemoMode) {
                     runDemoCall("Echo / Sound Test Service")
                     return@launchTracked
@@ -292,14 +295,14 @@ class CallEngine
             }
         }
 
-        fun callUser(
+        @Synchronized fun callUser(
             peerObjectId: String,
             displayName: String,
             chatId: String? = null,
             startWithVideo: Boolean = false,
         ) {
             if (_uiState.value.phase !is CallPhase.Idle) return
-            launchTracked {
+            launchTracked(CoroutineStart.UNDISPATCHED) {
                 if (api.isDemoMode) {
                     runDemoCall(displayName, peerObjectId)
                     return@launchTracked
@@ -325,13 +328,13 @@ class CallEngine
             }
         }
 
-        fun joinMeeting(
+        @Synchronized fun joinMeeting(
             meetingUrl: String,
             title: String,
         ): Boolean {
             val parsed = MeetingUrlParser.parse(meetingUrl) ?: return false
             if (_uiState.value.phase !is CallPhase.Idle) return true
-            launchTracked {
+            launchTracked(CoroutineStart.UNDISPATCHED) {
                 if (api.isDemoMode) {
                     runDemoCall(title)
                     return@launchTracked
@@ -378,6 +381,7 @@ class CallEngine
             showOngoing(callId, title, "Connecting…")
 
             try {
+                yield() // Leaves the caller's thread, and its lock.
                 // Teams reuses our endpoint, so a late goodbye from the last call could end this one.
                 awaitTeamsWork(PREVIOUS_CALL_LIMIT_MS)
                 val surl = ensureTrouterSurl(callId) ?: return
@@ -560,6 +564,7 @@ class CallEngine
             showOngoing(callId, title, "Joining meeting…")
 
             try {
+                yield() // Leaves the caller's thread, and its lock.
                 if (closePrevious != null) {
                     Log.i(TAG, "Closing previous meeting session")
                     closePrevious()
@@ -735,7 +740,7 @@ class CallEngine
                             activeIncomingLinks = links
                             activeCallLegUrl = links["callLeg"]
                             activeConversation = attached.conversation
-                            notifications.showIncoming(activeTitle, subtitle)
+                            notificationSession?.let { notifications.showIncoming(activeTitle, subtitle, it) }
                             if (hasMicPermission()) registerSystemCall(true, false)
                         }
                     }
@@ -1715,9 +1720,7 @@ class CallEngine
             clearEndedJob =
                 scope.launch {
                     delay(1_800)
-                    if (_uiState.value.phase is CallPhase.Ended) {
-                        _uiState.value = CallUiState()
-                    }
+                    _uiState.update { if (it.phase is CallPhase.Ended) CallUiState() else it }
                 }
         }
 

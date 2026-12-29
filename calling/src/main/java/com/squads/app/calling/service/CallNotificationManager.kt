@@ -60,6 +60,7 @@ class CallNotificationManager
         fun showIncoming(
             callerName: String,
             subtitle: String,
+            session: String,
         ) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -69,7 +70,7 @@ class CallNotificationManager
                 return
             }
             if (manager.areNotificationsEnabled()) {
-                manager.notify(INCOMING_ID, buildIncomingNotification(callerName, subtitle))
+                manager.notify(INCOMING_ID, buildIncomingNotification(callerName, subtitle, session))
             }
         }
 
@@ -77,9 +78,21 @@ class CallNotificationManager
             context.getSystemService(NotificationManager::class.java)?.cancel(INCOMING_ID)
         }
 
+        /** Tied to one call, so a late tap cannot act on the next one. */
+        private fun control(
+            action: String,
+            session: String,
+        ) = PendingIntent.getBroadcast(
+            context,
+            REQ_CONTROL,
+            Intent(context, CallActionReceiver::class.java).setAction(action).setData(Uri.fromParts("squads-call", session, null)),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+
         private fun buildIncomingNotification(
             callerName: String,
             subtitle: String,
+            session: String,
         ): Notification {
             ensureChannels()
             val openIntent =
@@ -98,20 +111,9 @@ class CallNotificationManager
                 ) {
                     openIntent
                 } else {
-                    PendingIntent.getBroadcast(
-                        context,
-                        REQ_ANSWER,
-                        Intent(context, CallActionReceiver::class.java).setAction(ACTION_ANSWER),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
+                    control(ACTION_ANSWER, session)
                 }
-            val declineIntent =
-                PendingIntent.getBroadcast(
-                    context,
-                    REQ_DECLINE,
-                    Intent(context, CallActionReceiver::class.java).setAction(ACTION_DECLINE),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
+            val declineIntent = control(ACTION_DECLINE, session)
             val caller =
                 Person
                     .Builder()
@@ -156,14 +158,7 @@ class CallNotificationManager
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
 
-            fun control(action: String) =
-                PendingIntent.getBroadcast(
-                    context,
-                    REQ_HANGUP,
-                    Intent(context, CallActionReceiver::class.java).setAction(action).setData(Uri.fromParts("squads-call", session, null)),
-                    PendingIntent.FLAG_IMMUTABLE,
-                )
-            val hangupIntent = control(ACTION_HANGUP)
+            val hangupIntent = control(ACTION_HANGUP, session)
             val peer =
                 Person
                     .Builder()
@@ -184,13 +179,13 @@ class CallNotificationManager
                         addAction(
                             if (muted) R.drawable.ic_call_microphone_off else R.drawable.ic_call_microphone,
                             if (muted) "Unmute" else "Mute",
-                            control(if (muted) ACTION_UNMUTE else ACTION_MUTE),
+                            control(if (muted) ACTION_UNMUTE else ACTION_MUTE, session),
                         )
                         if (canSwitch) {
                             addAction(
                                 if (speaker) R.drawable.ic_call_phone else R.drawable.ic_call_volume,
                                 if (speaker) "Earpiece" else "Speaker",
-                                control(if (speaker) ACTION_EARPIECE else ACTION_SPEAKER),
+                                control(if (speaker) ACTION_EARPIECE else ACTION_SPEAKER, session),
                             )
                         }
                         setWhen(connectedAtMs)
@@ -214,8 +209,6 @@ class CallNotificationManager
             const val ACTION_EARPIECE = "com.squads.app.EARPIECE"
             const val ACTION_HANGUP = "com.squads.app.ACTION_CALL_HANGUP"
             private const val REQ_OPEN = 100
-            private const val REQ_ANSWER = 101
-            private const val REQ_DECLINE = 102
-            private const val REQ_HANGUP = 103
+            private const val REQ_CONTROL = 101
         }
     }

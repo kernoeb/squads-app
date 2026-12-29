@@ -15,10 +15,6 @@ class CallActionReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent?,
     ) {
-        when (intent?.action) {
-            CallNotificationManager.ACTION_ANSWER -> callEngine.acceptIncoming()
-            CallNotificationManager.ACTION_DECLINE -> callEngine.declineIncoming()
-            else -> callEngine.applyNotificationAction(intent?.data?.schemeSpecificPart, intent?.action)
-        }
+        callEngine.applyNotificationAction(intent?.data?.schemeSpecificPart, intent?.action)
     }
 }
