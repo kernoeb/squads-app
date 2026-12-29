@@ -72,4 +72,6 @@ jobs:
             - `app-calling-arm64.apk`: Squads with calls and meetings, for 64-bit ARM phones (almost all recent ones)
 
             Both are the same app: one installs over the other and keeps your login.
+
+            Why two? Calls need WebRTC, a large library, and access to the microphone and camera. Keeping them separate means the normal app stays small and never asks for those permissions.
           generate_release_notes: true
