@@ -32,6 +32,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var pushSettings: PushSettings
 
+    @Inject lateinit var calls: com.squads.app.CallLifecycle
+
     @Inject lateinit var trouterClient: TrouterClient
 
     @Inject lateinit var chatNotifier: ChatNotifier
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         chatNotifier.isAppInForeground.value = true
         chatNotifier.activeChatId.value?.let { chatNotifier.cancelForChat(it) }
+        calls.setAppInBackground(false)
         trouterClient.setBackgroundMode(false)
         calendarSync.onAppStart()
     }
@@ -83,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         chatNotifier.isAppInForeground.value = false
+        calls.setAppInBackground(true)
         trouterClient.setBackgroundMode(true)
     }
 
