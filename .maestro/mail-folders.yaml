@@ -6,22 +6,30 @@ name: "Mail Folder Navigation"
 - tapOn: "Mail"
 - assertVisible: "Mail"
 
-# Folder chips are visible
-- assertVisible: "Inbox"
-- assertVisible: "Sent Items"
-
-# Default folder is Inbox — Patricia VP is an inbox mail
+# Default folder is Inbox — switcher chip shows active folder and unread count
+- assertVisible: "Inbox (2)"
 - assertVisible: "Patricia VP"
 
+# Open the folder tree sheet and switch to nested Alerts folder
+- tapOn: "Inbox (2)"
+- assertVisible: "Folders"
+- assertVisible: "Alerts"
+- assertVisible: "Sent Items"
+- tapOn: "Alerts"
+- assertVisible: "Build Bot"
+
 # Switch to Sent Items
+- tapOn: "Alerts (1)"
 - tapOn: "Sent Items"
 - assertNotVisible: "Patricia VP"
 - assertVisible: "You"
 
 # Switch to Drafts
+- tapOn: "Sent Items"
 - tapOn: "Drafts"
 - assertVisible: "You"
 
 # Switch back to Inbox
+- tapOn: "Drafts"
 - tapOn: "Inbox"
 - assertVisible: "Patricia VP"

@@ -11,10 +11,12 @@ import com.squads.app.data.MailFolder
 import com.squads.app.data.MailMessage
 import com.squads.app.data.repository.MailRepository
 import com.squads.app.ui.mail.MailAttachmentHelper
+import com.squads.app.ui.mail.keepMissingBranches
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -100,6 +103,8 @@ class MailViewModel
         val readUpdates: StateFlow<Set<String>> = _readUpdates
         private var deletedItemsId: String? = null
         private val folderLoads = LatestLoad(viewModelScope, _foldersLoading)
+        private var quietFolderRefreshJob: Job? = null
+        private var folderRefreshPending = false
 
         init {
             loadFolders()
@@ -108,6 +113,9 @@ class MailViewModel
                     deletedItemsId = null
                     pages.cancel()
                     refreshes.cancel()
+                    quietFolderRefreshJob?.cancel()
+                    quietFolderRefreshJob = null
+                    folderRefreshPending = false
                     nextPageLink = null
                     _hasMore.value = false
                     lastLoadTime = 0L
@@ -122,32 +130,69 @@ class MailViewModel
         private fun loadFolders() {
             folderLoads.launch {
                 try {
-                    coroutineScope {
-                        val foldersDeferred = async { mailRepository.getMailFolders() }
-                        val inboxIdDeferred =
-                            async {
-                                try {
-                                    mailApi.wellKnownFolderId("inbox")
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    null
-                                }
-                            }
-                        val folders = foldersDeferred.await()
-                        val inboxId = inboxIdDeferred.await()
-                        _folders.value = folders
-                        if (_currentFolderId.value == null && folders.isNotEmpty()) {
-                            _currentFolderId.value = inboxId ?: folders.first().id
+                    // Open the inbox first: a large folder tree takes many requests, and the mail must not wait for it.
+                    val inboxId =
+                        try {
+                            mailApi.wellKnownFolderId("inbox")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
                         }
-                    }
-                    refreshMail(forceRefresh = true)
+                    if (inboxId != null) openFirstFolder(inboxId)
+                    val folders = mailRepository.getMailFolders()
+                    _folders.value = keepMissingBranches(folders, _folders.value)
+                    folders.firstOrNull()?.let { openFirstFolder(it.id) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w("MailViewModel", "Failed to load folders", e)
                 }
             }
+        }
+
+        private fun openFirstFolder(folderId: String) {
+            if (_currentFolderId.value != null) return
+            _currentFolderId.value = folderId
+            refreshMail(forceRefresh = true, refreshFolders = false)
+        }
+
+        private fun refreshFoldersQuietly() {
+            // A running refresh may have read the old counts already, so it runs once more when it ends.
+            folderRefreshPending = true
+            if (quietFolderRefreshJob?.isActive == true) return
+            quietFolderRefreshJob =
+                viewModelScope.launch {
+                    _foldersLoading.first { !it }
+                    while (folderRefreshPending) {
+                        folderRefreshPending = false
+                        try {
+                            _folders.value = keepMissingBranches(mailRepository.getMailFolders(), _folders.value)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w("MailViewModel", "Failed to refresh folders", e)
+                        }
+                    }
+                }
+        }
+
+        /** Updates the count here, because loading the whole folder tree for each mail read costs too many requests. */
+        private fun updateUnreadCount(
+            folderId: String,
+            isRead: Boolean,
+        ) {
+            val change = if (isRead) -1 else 1
+            _folders.value =
+                _folders.value.map { folder ->
+                    if (folder.id == folderId) {
+                        folder.copy(unreadItemCount = (folder.unreadItemCount + change).coerceAtLeast(0))
+                    } else {
+                        folder
+                    }
+                }
+            // A load in progress can still bring back the old count.
+            if (_foldersLoading.value || quietFolderRefreshJob?.isActive == true) refreshFoldersQuietly()
         }
 
         fun onAppResumed() {
@@ -167,10 +212,13 @@ class MailViewModel
             nextPageLink = null
             _hasMore.value = false
             lastLoadTime = 0L
-            refreshMail(forceRefresh = true)
+            refreshMail(forceRefresh = true, refreshFolders = false)
         }
 
-        fun refreshMail(forceRefresh: Boolean = false) {
+        fun refreshMail(
+            forceRefresh: Boolean = false,
+            refreshFolders: Boolean = true,
+        ) {
             val now = System.currentTimeMillis()
             if (!forceRefresh && now - lastLoadTime < 60_000 && lastLoadTime > 0) return
 
@@ -183,6 +231,7 @@ class MailViewModel
                     nextPageLink = next
                     _hasMore.value = nextPageLink != null
                     lastLoadTime = System.currentTimeMillis()
+                    if (refreshFolders) refreshFoldersQuietly()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -309,6 +358,7 @@ class MailViewModel
             viewModelScope.launch {
                 try {
                     mailRepository.setRead(mail.id, isRead)
+                    updateUnreadCount(mail.folderId, isRead)
                     if (notify) _statusMessage.tryEmit(if (isRead) "Marked as read" else "Marked as unread")
                 } catch (e: CancellationException) {
                     throw e

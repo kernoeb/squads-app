@@ -190,7 +190,8 @@ class MockRepository
 
         fun getMailFolders(): List<MailFolder> =
             listOf(
-                MailFolder("inbox", "Inbox", unreadItemCount = 2),
+                MailFolder("inbox", "Inbox", unreadItemCount = 2, childFolderCount = 1),
+                MailFolder("inbox-alerts", "Alerts", unreadItemCount = 1, parentFolderId = "inbox", depth = 1),
                 MailFolder("sentitems", "Sent Items"),
                 MailFolder("drafts", "Drafts"),
                 MailFolder("deleteditems", "Deleted Items"),
@@ -199,6 +200,17 @@ class MockRepository
 
         private val allMail: MutableList<MailMessage> =
             mutableListOf(
+                MailMessage(
+                    "e-alert-1",
+                    "CI Pipeline Alert",
+                    "Nightly build succeeded with all checks green.",
+                    "",
+                    "Build Bot",
+                    "ci@contoso.com",
+                    receivedDateTime = now.minusMinutes(25),
+                    isRead = false,
+                    folderId = "inbox-alerts",
+                ),
                 MailMessage(
                     "e1",
                     "Q1 Review — Action items",
