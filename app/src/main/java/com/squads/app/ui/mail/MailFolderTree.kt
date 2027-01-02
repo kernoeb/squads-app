@@ -47,6 +47,31 @@ fun ancestorIds(
 /** Returns the IDs of all folders that have at least one loaded child folder. */
 fun parentIdsWithChildren(folders: List<MailFolder>): Set<String> = folders.mapNotNull { it.parentFolderId }.toSet()
 
+/**
+ * Returns [loaded], with the branches that failed to load taken from [previous].
+ * A failed branch is a folder that reports children but has none in [loaded].
+ */
+fun keepMissingBranches(
+    loaded: List<MailFolder>,
+    previous: List<MailFolder>,
+): List<MailFolder> {
+    val parents = parentIdsWithChildren(loaded)
+    val loadedIds = loaded.map { it.id }.toSet()
+    return loaded
+        .flatMap { folder ->
+            if (folder.childFolderCount == 0 || folder.id in parents) {
+                listOf(folder)
+            } else {
+                // The folder itself may have moved to another level since.
+                val depthChange = folder.depth - (previous.firstOrNull { it.id == folder.id }?.depth ?: folder.depth)
+                listOf(folder) +
+                    previous
+                        .filter { it.id !in loadedIds && folder.id in ancestorIds(previous, it.id) }
+                        .map { it.copy(depth = it.depth + depthChange) }
+            }
+        }.distinctBy { it.id }
+}
+
 /** Returns folders whose every strict ancestor is in [expandedIds] (top-level folders always included). */
 fun visibleTreeRows(
     folders: List<MailFolder>,

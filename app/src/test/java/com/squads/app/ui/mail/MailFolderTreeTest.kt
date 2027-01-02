@@ -68,4 +68,36 @@ class MailFolderTreeTest {
     fun `parentIdsWithChildren returns all parents present in tree`() {
         assertEquals(setOf("inbox", "clients"), parentIdsWithChildren(sampleTree))
     }
+
+    @Test
+    fun `keepMissingBranches restores a branch that failed to load`() {
+        val loaded = sampleTree.filter { it.id != "acme" }
+        assertEquals(sampleTree, keepMissingBranches(loaded, sampleTree))
+        assertEquals(loaded, keepMissingBranches(loaded, emptyList()))
+    }
+
+    @Test
+    fun `keepMissingBranches restores nested folders under a failed parent`() {
+        val loaded = sampleTree.filter { it.id == "inbox" || it.id == "sent" }
+        assertEquals(sampleTree, keepMissingBranches(loaded, sampleTree))
+    }
+
+    @Test
+    fun `keepMissingBranches drops folders that were really deleted`() {
+        val loaded = listOf(MailFolder(id = "inbox", displayName = "Inbox"), sampleTree.last())
+        assertEquals(loaded, keepMissingBranches(loaded, sampleTree))
+    }
+
+    @Test
+    fun `keepMissingBranches never lists a moved folder twice`() {
+        // Clients moved to the top level, and both its branch and the one of Inbox failed to load.
+        val loaded =
+            listOf(
+                sampleTree[0],
+                MailFolder(id = "clients", displayName = "Clients", childFolderCount = 1, depth = 0),
+            )
+        val ids = keepMissingBranches(loaded, sampleTree).map { it.id }
+        assertEquals(ids.distinct(), ids)
+        assertEquals(setOf("inbox", "clients", "acme", "alerts"), ids.toSet())
+    }
 }

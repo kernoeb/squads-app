@@ -127,7 +127,7 @@ fun MailScreen(
             messages = messages,
             folders = folders,
             foldersLoading = foldersLoading,
-            isLoading = isLoading || foldersLoading,
+            isLoading = isLoading || (foldersLoading && currentFolderId == null),
             hasMore = hasMore,
             isLoadingMore = isLoadingMore,
             currentFolderId = currentFolderId,
@@ -173,7 +173,7 @@ private fun MailListScreen(
 
     val activeFolder =
         remember(folders, currentFolderId) {
-            folders.firstOrNull { it.id == currentFolderId } ?: folders.firstOrNull()
+            folders.firstOrNull { it.id == currentFolderId }
         }
 
     LaunchedEffect(listState, hasMore, isLoadingMore, isLoading) {
@@ -196,9 +196,10 @@ private fun MailListScreen(
             ScreenHeader(
                 title = "Mail",
                 actions = {
-                    if (activeFolder != null) {
+                    if (folders.isNotEmpty()) {
                         MailFolderSwitcherChip(
-                            label = formatFolderChipLabel(activeFolder),
+                            // The open folder can be missing, for example if it was deleted in Outlook.
+                            label = activeFolder?.let(::formatFolderChipLabel) ?: "Folders",
                             onClick = { showFoldersSheet = true },
                         )
                     } else if (foldersLoading) {
@@ -316,7 +317,8 @@ private fun MailFoldersSheet(
 ) {
     val foldersWithChildren = remember(folders) { parentIdsWithChildren(folders) }
     var expandedIds by
-        remember(currentFolderId, folders) {
+        // Not keyed on the folders: a background refresh must not close what the user opened.
+        remember(currentFolderId) {
             mutableStateOf(
                 ancestorIds(folders, currentFolderId) + setOfNotNull(currentFolderId?.takeIf { it in foldersWithChildren }),
             )

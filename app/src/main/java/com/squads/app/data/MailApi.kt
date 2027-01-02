@@ -239,7 +239,9 @@ class MailApi
             private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
             private const val MAX_PARALLEL_INLINE = 4
             private const val MAX_FOLDER_DEPTH = 10
-            private const val MAX_PARALLEL_FOLDER_FETCHES = 4
+
+            // Outlook allows 4 requests at a time per mailbox: leave room for the mail itself.
+            private const val MAX_PARALLEL_FOLDER_FETCHES = 2
             private const val FOLDER_FIELDS = "id,displayName,childFolderCount,unreadItemCount"
             private const val BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 
