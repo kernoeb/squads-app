@@ -10,6 +10,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,15 +22,7 @@ class MailApi
     ) {
         suspend fun getMailFolders(): List<MailFolder> {
             if (api.isDemoMode) return api.mockRepository.getMailFolders()
-            val url = "https://graph.microsoft.com/v1.0/me/mailFolders?\$top=25"
-            val arr = JSONObject(api.graphGet(url)).optJSONArray("value") ?: return emptyList()
-            return arr.objects().map { f ->
-                MailFolder(
-                    id = f.optString("id"),
-                    displayName = f.optString("displayName"),
-                    unreadItemCount = f.optInt("unreadItemCount", 0),
-                )
-            }
+            return fetchFolderTree { url -> JSONObject(api.graphGet(url)) }
         }
 
         suspend fun getMailPage(
@@ -47,14 +40,10 @@ class MailApi
                 if (nextLink != null) {
                     require(isAllowedGraphUrl(nextLink)) { "Unexpected mail nextLink host" }
                     nextLink
+                } else if (folderId != null) {
+                    mailFolderMessagesUrl(folderId, limit)
                 } else {
-                    val base =
-                        if (folderId != null) {
-                            "$GRAPH_BASE/me/mailFolders/$folderId/messages"
-                        } else {
-                            "$GRAPH_BASE/me/messages"
-                        }
-                    "$base?\$top=$limit&\$orderby=receivedDateTime desc&\$select=$SEARCH_FIELDS,body"
+                    "$GRAPH_BASE/me/messages?\$top=$limit&\$orderby=receivedDateTime desc&\$select=$SEARCH_FIELDS,body"
                 }
             val page = JSONObject(api.graphGet(url))
             // A malformed response must not look like an authoritative empty folder.
@@ -249,6 +238,9 @@ class MailApi
             private const val GRAPH_BASE = "https://graph.microsoft.com/v1.0"
             private const val GRAPH_HOST_PREFIX = "https://graph.microsoft.com/"
             private const val MAX_PARALLEL_INLINE = 4
+            private const val MAX_FOLDER_DEPTH = 10
+            private const val MAX_PARALLEL_FOLDER_FETCHES = 4
+            private const val FOLDER_FIELDS = "id,displayName,childFolderCount,unreadItemCount"
             private const val BLANK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 
             // Only where an image is loaded: "CID:12345" in the text of an email is not an image.
@@ -262,6 +254,133 @@ class MailApi
                 "id,subject,bodyPreview,from,toRecipients,receivedDateTime,isRead,isDraft,hasAttachments,importance,parentFolderId"
 
             internal fun isAllowedGraphUrl(url: String): Boolean = url.startsWith(GRAPH_HOST_PREFIX)
+
+            internal fun mailFoldersUrl(parentFolderId: String? = null): String =
+                "$GRAPH_BASE/me/mailFolders"
+                    .toHttpUrl()
+                    .newBuilder()
+                    .apply {
+                        if (parentFolderId != null) {
+                            addPathSegment(parentFolderId)
+                            addPathSegment("childFolders")
+                        }
+                    }.addQueryParameter("\$top", "100")
+                    .addQueryParameter("\$select", FOLDER_FIELDS)
+                    .build()
+                    .toString()
+
+            internal fun mailFolderMessagesUrl(
+                folderId: String,
+                limit: Int,
+            ): String =
+                "$GRAPH_BASE/me/mailFolders"
+                    .toHttpUrl()
+                    .newBuilder()
+                    .addPathSegment(folderId)
+                    .addPathSegment("messages")
+                    .addQueryParameter("\$top", limit.toString())
+                    .addQueryParameter("\$orderby", "receivedDateTime desc")
+                    .addQueryParameter("\$select", "$SEARCH_FIELDS,body")
+                    .build()
+                    .toString()
+
+            internal suspend fun fetchFolderTree(fetchPage: suspend (String) -> JSONObject): List<MailFolder> {
+                val gate = Semaphore(MAX_PARALLEL_FOLDER_FETCHES)
+                val visitedIds = ConcurrentHashMap.newKeySet<String>()
+                return loadSubtree(
+                    parentId = null,
+                    depth = 0,
+                    gate = gate,
+                    visitedIds = visitedIds,
+                    fetchPage = fetchPage,
+                )
+            }
+
+            private suspend fun fetchFolderLevel(
+                startUrl: String,
+                parentId: String?,
+                depth: Int,
+                gate: Semaphore,
+                fetchPage: suspend (String) -> JSONObject,
+            ): List<MailFolder> {
+                val folders = mutableListOf<MailFolder>()
+                val seenUrls = mutableSetOf<String>()
+                var url: String? = startUrl
+                while (url != null && seenUrls.add(url)) {
+                    // Hold the permit only for this single page request, never across recursive awaits.
+                    val page = gate.withPermit { fetchPage(url) }
+                    val arr = page.optJSONArray("value") ?: break
+                    for (f in arr.objects()) {
+                        val id = f.optString("id")
+                        val displayName = f.optString("displayName")
+                        if (id.isBlank() || displayName.isBlank()) continue
+                        folders +=
+                            MailFolder(
+                                id = id,
+                                displayName = displayName,
+                                unreadItemCount = f.optInt("unreadItemCount", 0),
+                                parentFolderId = parentId,
+                                childFolderCount = f.optInt("childFolderCount", 0),
+                                depth = depth,
+                            )
+                    }
+                    val next = page.optString("@odata.nextLink", "").takeIf { it.isNotEmpty() }
+                    url = next?.takeIf { isAllowedGraphUrl(it) }
+                }
+                return folders
+            }
+
+            private suspend fun loadSubtree(
+                parentId: String?,
+                depth: Int,
+                gate: Semaphore,
+                visitedIds: MutableSet<String>,
+                fetchPage: suspend (String) -> JSONObject,
+            ): List<MailFolder> {
+                val level =
+                    fetchFolderLevel(
+                        startUrl = mailFoldersUrl(parentId),
+                        parentId = parentId,
+                        depth = depth,
+                        gate = gate,
+                        fetchPage = fetchPage,
+                    ).filter { visitedIds.add(it.id) }
+                if (level.isEmpty()) return emptyList()
+                val childrenByParent =
+                    if (depth < MAX_FOLDER_DEPTH) {
+                        coroutineScope {
+                            level
+                                .filter { it.childFolderCount > 0 }
+                                .map { folder ->
+                                    async {
+                                        folder.id to
+                                            try {
+                                                loadSubtree(
+                                                    parentId = folder.id,
+                                                    depth = depth + 1,
+                                                    gate = gate,
+                                                    visitedIds = visitedIds,
+                                                    fetchPage = fetchPage,
+                                                )
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                emptyList()
+                                            }
+                                    }
+                                }.awaitAll()
+                                .toMap()
+                        }
+                    } else {
+                        emptyMap()
+                    }
+                val result = ArrayList<MailFolder>(level.size)
+                for (folder in level) {
+                    result += folder
+                    childrenByParent[folder.id]?.let { result.addAll(it) }
+                }
+                return result
+            }
 
             internal fun isFileAttachment(attachment: JSONObject): Boolean =
                 attachment.optString("@odata.type") == "#microsoft.graph.fileAttachment"

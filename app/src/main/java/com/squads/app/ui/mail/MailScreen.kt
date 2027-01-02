@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,15 +34,16 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -56,12 +59,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -148,6 +149,7 @@ fun MailScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MailListScreen(
     messages: List<MailMessage>,
@@ -167,6 +169,12 @@ private fun MailListScreen(
     ScrollToTopOnTabReselect(MailList, listState)
     val showSkeleton = rememberShowSkeleton(isEmpty = messages.isEmpty(), isLoading = isLoading)
     KeepAtTopOnPrepend(listState, messages.firstOrNull()?.id)
+    var showFoldersSheet by remember { mutableStateOf(false) }
+
+    val activeFolder =
+        remember(folders, currentFolderId) {
+            folders.firstOrNull { it.id == currentFolderId } ?: folders.firstOrNull()
+        }
 
     LaunchedEffect(listState, hasMore, isLoadingMore, isLoading) {
         if (!hasMore || isLoadingMore || isLoading) return@LaunchedEffect
@@ -185,38 +193,26 @@ private fun MailListScreen(
     GlassHeaderScaffold(
         scrolled = listState.canScrollBackward,
         header = {
-            ScreenHeader("Mail")
-            // Keep the chip row while folders load and once any folder exists, so the header height stays the same.
-            if (folders.isNotEmpty() || foldersLoading) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (folders.isEmpty()) {
-                        item {
-                            // The hidden chip gives the row the exact height of real chips.
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {},
-                                    enabled = false,
-                                    label = { Text("Inbox") },
-                                    modifier = Modifier.alpha(0f).clearAndSetSemantics {},
-                                )
-                                FolderChipsSkeleton()
-                            }
-                        }
-                    }
-                    items(folders, key = { it.id }) { folder ->
-                        FilterChip(
-                            selected = folder.id == currentFolderId,
-                            onClick = { onFolderClick(folder.id) },
-                            label = { Text(folder.displayName) },
+            ScreenHeader(
+                title = "Mail",
+                actions = {
+                    if (activeFolder != null) {
+                        MailFolderSwitcherChip(
+                            label = formatFolderChipLabel(activeFolder),
+                            onClick = { showFoldersSheet = true },
+                        )
+                    } else if (foldersLoading) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(96.dp)
+                                    .height(28.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         )
                     }
-                }
-                Spacer(Modifier.height(4.dp))
-            }
+                },
+            )
         },
     ) { padding ->
         if (showSkeleton) {
@@ -242,6 +238,184 @@ private fun MailListScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFoldersSheet) {
+        MailFoldersSheet(
+            folders = folders,
+            currentFolderId = currentFolderId,
+            onFolderClick = { folderId ->
+                showFoldersSheet = false
+                onFolderClick(folderId)
+            },
+            onDismiss = { showFoldersSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun MailFolderSwitcherChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_folder),
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 170.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                painterResource(R.drawable.ic_chevron_down),
+                contentDescription = "All folders",
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatFolderChipLabel(folder: MailFolder): String =
+    if (folder.unreadItemCount > 0) {
+        "${folder.displayName} (${folder.unreadItemCount})"
+    } else {
+        folder.displayName
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MailFoldersSheet(
+    folders: List<MailFolder>,
+    currentFolderId: String?,
+    onFolderClick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val foldersWithChildren = remember(folders) { parentIdsWithChildren(folders) }
+    var expandedIds by
+        remember(currentFolderId, folders) {
+            mutableStateOf(
+                ancestorIds(folders, currentFolderId) + setOfNotNull(currentFolderId?.takeIf { it in foldersWithChildren }),
+            )
+        }
+    val visibleRows = remember(folders, expandedIds) { visibleTreeRows(folders, expandedIds) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text(
+                text = "Folders",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+            ) {
+                items(visibleRows, key = { it.id }) { folder ->
+                    val isSelected = folder.id == currentFolderId
+                    val hasChildren = folder.id in foldersWithChildren
+                    val isExpanded = folder.id in expandedIds
+                    val rowBg =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                        } else {
+                            Color.Transparent
+                        }
+                    val contentColor =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .background(rowBg)
+                                .clickable { onFolderClick(folder.id) }
+                                .padding(
+                                    start = (12 + folder.depth * 20).dp,
+                                    end = 20.dp,
+                                    top = 10.dp,
+                                    bottom = 10.dp,
+                                ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (hasChildren) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(28.dp)
+                                        .clickable {
+                                            expandedIds =
+                                                if (isExpanded) {
+                                                    expandedIds - folder.id
+                                                } else {
+                                                    expandedIds + folder.id
+                                                }
+                                        },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painterResource(
+                                        if (isExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right,
+                                    ),
+                                    contentDescription = if (isExpanded) "Collapse folder" else "Expand folder",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(28.dp))
+                        }
+                        Icon(
+                            painterResource(R.drawable.ic_folder),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (isSelected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = folder.displayName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (folder.unreadItemCount > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = folder.unreadItemCount.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
@@ -682,21 +856,3 @@ private fun mailBodyContent(html: String): String =
         ?.groupValues
         ?.get(1)
         ?.trim() ?: html
-
-// Grey chip shapes that hold the folder row's place while the folders load.
-@Composable
-private fun FolderChipsSkeleton(modifier: Modifier = Modifier) {
-    val color = MaterialTheme.colorScheme.surfaceContainerHigh
-    Row(modifier) {
-        listOf(64.dp, 92.dp, 72.dp, 108.dp).forEach { width ->
-            Box(
-                Modifier
-                    .width(width)
-                    .height(32.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(color),
-            )
-            Spacer(Modifier.width(8.dp))
-        }
-    }
-}

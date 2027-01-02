@@ -67,6 +67,9 @@ data class MailFolder(
     val id: String,
     val displayName: String,
     val unreadItemCount: Int = 0,
+    val parentFolderId: String? = null,
+    val childFolderCount: Int = 0,
+    val depth: Int = 0,
 )
 
 data class MailAttachment(

@@ -15,6 +15,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -100,6 +101,7 @@ class MailViewModel
         val readUpdates: StateFlow<Set<String>> = _readUpdates
         private var deletedItemsId: String? = null
         private val folderLoads = LatestLoad(viewModelScope, _foldersLoading)
+        private var quietFolderRefreshJob: Job? = null
 
         init {
             loadFolders()
@@ -108,6 +110,8 @@ class MailViewModel
                     deletedItemsId = null
                     pages.cancel()
                     refreshes.cancel()
+                    quietFolderRefreshJob?.cancel()
+                    quietFolderRefreshJob = null
                     nextPageLink = null
                     _hasMore.value = false
                     lastLoadTime = 0L
@@ -150,6 +154,19 @@ class MailViewModel
             }
         }
 
+        private fun refreshFoldersQuietly() {
+            if (quietFolderRefreshJob?.isActive == true) return
+            quietFolderRefreshJob =
+                viewModelScope.launch {
+                    try {
+                        _folders.value = mailRepository.getMailFolders()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+        }
+
         fun onAppResumed() {
             // With no folder yet there is nothing to refresh: retry the folders, which refresh the mail.
             if (_currentFolderId.value == null) {
@@ -183,6 +200,7 @@ class MailViewModel
                     nextPageLink = next
                     _hasMore.value = nextPageLink != null
                     lastLoadTime = System.currentTimeMillis()
+                    refreshFoldersQuietly()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -309,6 +327,7 @@ class MailViewModel
             viewModelScope.launch {
                 try {
                     mailRepository.setRead(mail.id, isRead)
+                    refreshFoldersQuietly()
                     if (notify) _statusMessage.tryEmit(if (isRead) "Marked as read" else "Marked as unread")
                 } catch (e: CancellationException) {
                     throw e
